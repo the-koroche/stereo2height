@@ -31,7 +31,6 @@ class VideoReader(QThread):
         self._playing = True
         self._stopping = False
         self._seek_to: int | None = 0
-        self._step_delta = 0
         self._speed = 1.0
         self._frame_count = 0
         self._fps = 0.0
@@ -63,8 +62,8 @@ class VideoReader(QThread):
 
     def seek(self, frame_index: int) -> None:
         with self._condition:
+            self._playing = False
             self._seek_to = max(0, min(int(frame_index), max(0, self._frame_count - 1)))
-            self._step_delta = 0
             self._condition.notify_all()
 
     def step(self, delta: int) -> None:
