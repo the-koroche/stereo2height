@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -922,8 +923,21 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def install_sigint_handler(window: MainWindow) -> QTimer:
+    """Make Ctrl+C close the window through the normal Qt shutdown path."""
+    # A running Qt event loop is mostly inside C++; this timer periodically
+    # returns control to Python so its SIGINT handler can be dispatched.
+    signal_timer = QTimer(window)
+    signal_timer.setInterval(200)
+    signal_timer.timeout.connect(lambda: None)
+    signal_timer.start()
+    signal.signal(signal.SIGINT, lambda *_: window.close())
+    return signal_timer
+
+
 def main() -> int:
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()
+    install_sigint_handler(window)
     return app.exec()
