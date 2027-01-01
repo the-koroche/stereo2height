@@ -121,7 +121,8 @@ class VideoReader(QThread):
                     ok, frame = capture.read()
                     if not ok:
                         continue
-                    self._current_frame = seek_to
+                    with self._condition:
+                        self._current_frame = seek_to
                     deadline = monotonic()
                     self._publish(seek_to, frame)
                     continue
@@ -136,8 +137,10 @@ class VideoReader(QThread):
                     self.ended.emit()
                     continue
 
-                self._current_frame = int(capture.get(cv2.CAP_PROP_POS_FRAMES)) - 1
-                self._publish(self._current_frame, frame)
+                frame_index = int(capture.get(cv2.CAP_PROP_POS_FRAMES)) - 1
+                with self._condition:
+                    self._current_frame = frame_index
+                self._publish(frame_index, frame)
 
                 deadline += 1.0 / (self._fps * speed)
                 delay = deadline - monotonic()
