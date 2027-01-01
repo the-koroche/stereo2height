@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from stereo2height.processing.matching import as_grayscale
 from stereo2height.processing.worker import ProcessingWorker
-from stereo2height.processing.video import VideoReader
+from stereo2height.processing.video import AdaptiveResolutionController, VideoReader
 
 
 class ImagePreview(QLabel):
@@ -94,8 +94,7 @@ class MainWindow(QMainWindow):
         self.video_fps = 0.0
         self.current_video_frame = 0
         self.position_dragging = False
-        self.video_max_scale = 1.0
-        self.video_fast_samples = 0
+        self.resolution_controller = AdaptiveResolutionController()
         self.video_poll_timer = QTimer(self)
         self.video_poll_timer.setInterval(15)
         self.video_poll_timer.timeout.connect(self.poll_video_frame)
@@ -286,8 +285,7 @@ class MainWindow(QMainWindow):
             return
         self.video_frame_count = frame_count
         self.video_fps = fps
-        self.video_max_scale = 1.0
-        self.video_fast_samples = 0
+        self.resolution_controller.reset()
         self.period_slider.setMaximum(max(8, width // 2 - 1))
         self.position_slider.setRange(0, max(0, frame_count - 1))
         self.progress_label.setText(
@@ -421,7 +419,7 @@ class MainWindow(QMainWindow):
         self.pending_request = None
         max_scale = 1.0
         if self.video_reader is not None and self.video_reader.is_playing():
-            max_scale = self.video_max_scale
+            max_scale = self.resolution_controller.max_scale
         worker = ProcessingWorker(self.source, period, disparity_range, max_scale=max_scale)
         self.worker = worker
         self.workers.append(worker)
@@ -468,24 +466,13 @@ class MainWindow(QMainWindow):
         fps = self.video_fps if self.video_fps > 0 else 25.0
         speed = float(self.speed_combo.currentData())
         frame_budget = 1.0 / (fps * speed)
-        levels = (0.125, 0.25, 0.5, 1.0)
-        current = self.video_max_scale
-        if update.elapsed > frame_budget * 1.25:
-            self.video_max_scale = levels[max(0, levels.index(current) - 1)]
-            self.video_fast_samples = 0
-        elif update.elapsed < frame_budget * 0.65:
-            self.video_fast_samples += 1
-            if self.video_fast_samples >= 5:
-                self.video_max_scale = levels[min(len(levels) - 1, levels.index(current) + 1)]
-                self.video_fast_samples = 0
-        else:
-            self.video_fast_samples = 0
+        self.resolution_controller.observe(update.elapsed, frame_budget)
 
         processing_fps = 1.0 / max(update.elapsed, 1e-6)
         self.progress_label.setText(
             f"Video playback · {processing_fps:.1f} processing FPS · "
             f"{self.video_fps:.1f} source FPS · "
-            f"resolution {round(self.video_max_scale * 100)}%"
+            f"resolution {round(self.resolution_controller.max_scale * 100)}%"
         )
 
     def processing_failed(self, message: str, generation: int) -> None:
