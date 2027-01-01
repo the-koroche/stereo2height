@@ -35,8 +35,8 @@ def iter_progressive_depth(
     period: int,
     disparity_range: int,
     window_size: int = 5,
-    max_scale: float = 1.0,
     cancelled: Event | None = None,
+    max_scale: float = 1.0,
 ) -> Iterator[ProcessingUpdate]:
     """Yield progressive depth maps up to the requested maximum resolution."""
     if image.ndim != 2 or image.dtype != np.uint8:
