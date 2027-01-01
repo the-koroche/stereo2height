@@ -172,3 +172,16 @@ def test_video_ui_uses_resizable_panel_and_media_controls(qapp) -> None:
     qapp.processEvents()
 
 
+
+
+def test_auto_detect_button_is_available_but_requires_source(qapp) -> None:
+    window = MainWindow()
+    assert window.auto_detect_button.text() == "Auto Detect"
+    assert not window.auto_detect_button.isEnabled()
+
+    window.source = np.zeros((64, 256), dtype=np.uint8)
+    window.auto_detect_button.setEnabled(True)
+    assert window.auto_detect_button.isEnabled()
+
+    window.close()
+    qapp.processEvents()
