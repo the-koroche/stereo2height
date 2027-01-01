@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import cv2
 import numpy as np
 from PIL import Image
 from PySide6.QtCore import Qt, QTimer
@@ -169,17 +168,22 @@ class MainWindow(QMainWindow):
         period = self.period_slider.value()
         disparity_range = min(self.range_slider.value(), max(0, period - 1))
         disparity_range = min(disparity_range, max(0, self.source.shape[1] - period - 1))
+        request_id = self.request_id
         worker = ProcessingWorker(self.source, period, disparity_range)
         self.worker = worker
         self.workers.append(worker)
-        worker.update_ready.connect(self.receive_update)
-        worker.failed.connect(self.processing_failed)
+        worker.update_ready.connect(
+            lambda update, generation=request_id: self.receive_update(update, generation)
+        )
+        worker.failed.connect(
+            lambda message, generation=request_id: self.processing_failed(message, generation)
+        )
         worker.completed.connect(lambda w=worker: self.cleanup_worker(w))
         worker.start()
         self.progress_label.setText("Starting preview…")
 
-    def receive_update(self, update) -> None:
-        if self.worker is None or self.worker.cancel_event.is_set():
+    def receive_update(self, update, generation: int) -> None:
+        if generation != self.request_id:
             return
         result = 255 - update.depth if self.invert_button.isChecked() else update.depth
         self.result = result.copy()
@@ -191,9 +195,10 @@ class MainWindow(QMainWindow):
         )
         self.save_button.setEnabled(update.scale == 1.0)
 
-    def processing_failed(self, message: str) -> None:
-        self.progress_label.setText(f"Processing failed: {message}")
-        self.save_button.setEnabled(False)
+    def processing_failed(self, message: str, generation: int) -> None:
+        if generation == self.request_id:
+            self.progress_label.setText(f"Processing failed: {message}")
+            self.save_button.setEnabled(False)
 
     def cleanup_worker(self, worker: ProcessingWorker) -> None:
         if worker in self.workers:
