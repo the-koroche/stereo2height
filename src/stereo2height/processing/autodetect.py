@@ -101,6 +101,8 @@ def detect_parameters(
     """Estimate period and a practical disparity search radius."""
     gray = as_grayscale(image)
     period, confidence = estimate_period(gray, min_period, max_period)
+    if confidence < 0.05:
+        raise ValueError("No reliable repeating pattern was detected")
 
     # Estimate the disparity distribution on a bounded preview, then scale it
     # back to source pixels. Searching half a period covers the unambiguous

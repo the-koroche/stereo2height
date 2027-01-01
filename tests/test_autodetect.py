@@ -41,6 +41,12 @@ def test_detect_parameters_returns_valid_search_range() -> None:
     assert 0.0 <= result.confidence <= 1.0
 
 
+def test_detect_parameters_rejects_non_repeating_noise() -> None:
+    image = np.random.default_rng(1).integers(0, 256, (96, 512), dtype=np.uint8)
+    with pytest.raises(ValueError, match="repeating pattern"):
+        detect_parameters(image, max_period=128)
+
+
 def test_estimate_period_rejects_too_narrow_image() -> None:
     image = np.zeros((16, 16), dtype=np.uint8)
     with pytest.raises(ValueError):
