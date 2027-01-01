@@ -1,0 +1,159 @@
+"""Asynchronous video decoding with a latest-frame mailbox."""
+
+from __future__ import annotations
+
+from threading import Condition, Lock
+from time import monotonic
+
+import cv2
+import numpy as np
+from PySide6.QtCore import QThread, Signal
+
+
+class VideoReader(QThread):
+    """Own a VideoCapture in one thread and expose only its newest decoded frame.
+
+    Commands are synchronized and applied by the capture-owning thread. Frames
+    are never queued as Qt signals: a single mailbox is overwritten as decoding
+    advances, so a slow consumer cannot accumulate stale frames.
+    """
+
+    opened = Signal(int, float, int, int)  # frame count, fps, width, height
+    failed = Signal(str)
+    ended = Signal()
+
+    def __init__(self, filename: str) -> None:
+        super().__init__()
+        self.filename = filename
+        self._condition = Condition()
+        self._mailbox_lock = Lock()
+        self._latest: tuple[int, np.ndarray] | None = None
+        self._playing = True
+        self._stopping = False
+        self._seek_to: int | None = 0
+        self._step_delta = 0
+        self._speed = 1.0
+        self._frame_count = 0
+        self._fps = 0.0
+        self._current_frame = 0
+
+    @property
+    def frame_count(self) -> int:
+        return self._frame_count
+
+    @property
+    def fps(self) -> float:
+        return self._fps
+
+    def is_playing(self) -> bool:
+        with self._condition:
+            return self._playing
+
+    def set_playing(self, playing: bool) -> None:
+        with self._condition:
+            self._playing = playing
+            self._condition.notify_all()
+
+    def set_speed(self, speed: float) -> None:
+        if speed <= 0:
+            raise ValueError("Playback speed must be positive")
+        with self._condition:
+            self._speed = speed
+            self._condition.notify_all()
+
+    def seek(self, frame_index: int) -> None:
+        with self._condition:
+            self._seek_to = max(0, min(int(frame_index), max(0, self._frame_count - 1)))
+            self._step_delta = 0
+            self._condition.notify_all()
+
+    def step(self, delta: int) -> None:
+        with self._condition:
+            self._playing = False
+            base = self._current_frame if self._seek_to is None else self._seek_to
+            self._seek_to = max(0, min(base + delta, max(0, self._frame_count - 1)))
+            self._step_delta = 0
+            self._condition.notify_all()
+
+    def take_latest_frame(self) -> tuple[int, np.ndarray] | None:
+        with self._mailbox_lock:
+            item = self._latest
+            self._latest = None
+        return item
+
+    def stop(self) -> None:
+        with self._condition:
+            self._stopping = True
+            self._condition.notify_all()
+
+    def run(self) -> None:
+        capture = cv2.VideoCapture(self.filename)
+        if not capture.isOpened():
+            capture.release()
+            self.failed.emit(f"Could not open video: {self.filename}")
+            return
+
+        self._frame_count = max(0, int(capture.get(cv2.CAP_PROP_FRAME_COUNT)))
+        self._fps = float(capture.get(cv2.CAP_PROP_FPS))
+        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        if not np.isfinite(self._fps) or self._fps <= 0:
+            self._fps = 25.0
+        self.opened.emit(self._frame_count, self._fps, width, height)
+
+        deadline = monotonic()
+        try:
+            while True:
+                with self._condition:
+                    while (
+                        not self._stopping
+                        and not self._playing
+                        and self._seek_to is None
+                    ):
+                        self._condition.wait()
+                    if self._stopping:
+                        break
+                    seek_to = self._seek_to
+                    self._seek_to = None
+                    playing = self._playing
+                    speed = self._speed
+
+                if seek_to is not None:
+                    capture.set(cv2.CAP_PROP_POS_FRAMES, seek_to)
+                    ok, frame = capture.read()
+                    if not ok:
+                        continue
+                    self._current_frame = seek_to
+                    deadline = monotonic()
+                    self._publish(seek_to, frame)
+                    continue
+
+                if not playing:
+                    continue
+
+                ok, frame = capture.read()
+                if not ok:
+                    with self._condition:
+                        self._playing = False
+                    self.ended.emit()
+                    continue
+
+                self._current_frame = int(capture.get(cv2.CAP_PROP_POS_FRAMES)) - 1
+                self._publish(self._current_frame, frame)
+
+                deadline += 1.0 / (self._fps * speed)
+                delay = deadline - monotonic()
+                if delay > 0:
+                    with self._condition:
+                        if not self._stopping:
+                            self._condition.wait(timeout=delay)
+                else:
+                    # Decoding is behind real time. Do not build a frame queue;
+                    # continue from the newest frame the decoder can produce.
+                    deadline = monotonic()
+        finally:
+            capture.release()
+
+    def _publish(self, index: int, frame: np.ndarray) -> None:
+        with self._mailbox_lock:
+            self._latest = (index, frame)
