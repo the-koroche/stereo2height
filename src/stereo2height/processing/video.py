@@ -92,6 +92,15 @@ class VideoReader(QThread):
                 self._awaiting_frame = None
             self._condition.notify_all()
 
+    def invalidate_frame(self, frame_index: int) -> None:
+        """Mark a displayed frame as needing reconstruction after settings change."""
+        with self._condition:
+            if frame_index == self._current_frame:
+                self._frame_ready = False
+                if self._wait_full_resolution and self._playing:
+                    self._awaiting_frame = frame_index
+            self._condition.notify_all()
+
     def seek(self, frame_index: int) -> None:
         with self._condition:
             self._playing = False
