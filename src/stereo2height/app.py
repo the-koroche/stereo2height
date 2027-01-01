@@ -162,6 +162,7 @@ class MainWindow(QMainWindow):
         video_bar.addWidget(self.position_label)
         video_bar.addWidget(self.speed_combo)
         self.video_controls.hide()
+        self.video_controls.setEnabled(False)
 
         preview_column = QVBoxLayout()
         preview_column.addLayout(previews, 1)
@@ -252,6 +253,7 @@ class MainWindow(QMainWindow):
             reader.wait()
             reader.deleteLater()
         self.video_controls.hide()
+        self.video_controls.setEnabled(False)
 
     def open_video(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(
@@ -276,6 +278,7 @@ class MainWindow(QMainWindow):
         reader.failed.connect(self.video_failed)
         reader.ended.connect(self.video_ended)
         self.video_controls.show()
+        self.video_controls.setEnabled(False)
         self.play_button.setText("Pause")
         self.video_poll_timer.start()
         reader.start()
@@ -288,6 +291,7 @@ class MainWindow(QMainWindow):
         self.resolution_controller.reset()
         self.period_slider.setMaximum(max(8, width // 2 - 1))
         self.position_slider.setRange(0, max(0, frame_count - 1))
+        self.video_controls.setEnabled(True)
         self.progress_label.setText(
             f"Video · {width}×{height} · {fps:.2f} source FPS"
         )
@@ -295,6 +299,7 @@ class MainWindow(QMainWindow):
 
     def video_failed(self, message: str) -> None:
         self.video_poll_timer.stop()
+        self.video_controls.setEnabled(False)
         self.progress_label.setText(message)
         self.statusBar().showMessage(message, 5000)
 
