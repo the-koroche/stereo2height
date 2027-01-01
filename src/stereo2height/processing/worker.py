@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 from threading import Event
+
 import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QThread, Signal
 
-from stereo2height.processing.pipeline import iter_progressive_depth
+from stereo2height.processing.engine import ReconstructionConfig, ReconstructionEngine
 
 
 class ProcessingWorker(QThread):
-    """Run reconstruction away from the GUI thread and emit progressive frames."""
+    """Run one independent reconstruction request away from the GUI thread."""
 
     update_ready = Signal(object)
     failed = Signal(str)
@@ -22,25 +23,28 @@ class ProcessingWorker(QThread):
         period: int,
         disparity_range: int,
         window_size: int = 5,
+        max_scale: float = 1.0,
     ) -> None:
         super().__init__()
         self.image = image.copy()
-        self.period = period
-        self.disparity_range = disparity_range
-        self.window_size = window_size
+        self.config = ReconstructionConfig(
+            period=period,
+            disparity_range=disparity_range,
+            window_size=window_size,
+            max_scale=max_scale,
+        )
         self.cancel_event = Event()
+        self.engine = ReconstructionEngine()
 
     def cancel(self) -> None:
         self.cancel_event.set()
 
     def run(self) -> None:
         try:
-            for update in iter_progressive_depth(
+            for update in self.engine.iter_depth(
                 self.image,
-                self.period,
-                self.disparity_range,
-                self.window_size,
-                self.cancel_event,
+                self.config,
+                cancelled=self.cancel_event,
             ):
                 if self.cancel_event.is_set():
                     return
