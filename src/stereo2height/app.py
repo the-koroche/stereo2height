@@ -9,8 +9,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
-from PySide6.QtCore import Qt, QSize, QTimer
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import Qt, QSize, QTimer, QEvent
+from PySide6.QtGui import QImage, QPixmap, QPainter, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -212,11 +212,11 @@ class MainWindow(QMainWindow):
         self.position_label = QLabel("00:00 / 00:00")
         self.speed_combo = QComboBox()
         for label, speed in (
-            ("−2×", -2.0), ("−1×", -1.0), ("0.25×", 0.25),
-            ("0.5×", 0.5), ("1×", 1.0), ("1.5×", 1.5), ("2×", 2.0),
+            ("0.25×", 0.25), ("0.5×", 0.5), ("1×", 1.0),
+            ("1.5×", 1.5), ("2×", 2.0),
         ):
             self.speed_combo.addItem(label, speed)
-        self.speed_combo.setCurrentIndex(4)
+        self.speed_combo.setCurrentIndex(2)
         for widget in (
             self.backward_button, self.previous_frame_button, self.play_button,
             self.next_frame_button, self.forward_button,
@@ -306,9 +306,43 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         self._trace_geometry("resizeEvent")
 
+    def _tinted_standard_icon(self, standard_icon: QStyle.StandardPixmap) -> QIcon:
+        source = self.style().standardIcon(standard_icon)
+        pixmap = source.pixmap(QSize(20, 20))
+        painter = QPainter(pixmap)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        foreground = self.palette().color(QPalette.ColorRole.WindowText)
+        painter.fillRect(pixmap.rect(), foreground)
+        painter.end()
+        return QIcon(pixmap)
+
+    def _set_transport_icon(
+        self, button: QToolButton, standard_icon: QStyle.StandardPixmap
+    ) -> None:
+        button._standard_icon = standard_icon
+        button.setIcon(self._tinted_standard_icon(standard_icon))
+
+    def _refresh_transport_icons(self) -> None:
+        for button in (
+            self.play_button, self.backward_button, self.forward_button,
+            self.previous_frame_button, self.next_frame_button,
+        ):
+            standard_icon = getattr(button, "_standard_icon", None)
+            if standard_icon is not None:
+                button.setIcon(self._tinted_standard_icon(standard_icon))
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.PaletteChange,
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.StyleChange,
+        ) and hasattr(self, "play_button"):
+            self._refresh_transport_icons()
+
     def _make_tool_button(self, icon: QStyle.StandardPixmap, tooltip: str) -> QToolButton:
         button = QToolButton()
-        button.setIcon(self.style().standardIcon(icon))
+        self._set_transport_icon(button, icon)
         button.setToolTip(tooltip)
         button.setAccessibleName(tooltip)
         button.setAutoRaise(True)
@@ -375,8 +409,8 @@ class MainWindow(QMainWindow):
         reader.ended.connect(self.video_ended)
         self.video_controls.show()
         self.video_controls.setEnabled(False)
-        self.play_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPause)
+        self._set_transport_icon(
+            self.play_button, QStyle.StandardPixmap.SP_MediaPause
         )
         reader.set_wait_for_full_resolution(self.wait_full_resolution.isChecked())
         self.video_poll_timer.start()
@@ -447,9 +481,7 @@ class MainWindow(QMainWindow):
         self.position_dragging = False
         if self.video_reader is not None:
             self.video_reader.seek(self.position_slider.value())
-            self.play_button.setIcon(
-                self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
-            )
+
 
     def seek_video_seconds(self, seconds: float) -> None:
         if self.video_reader is None:
@@ -457,17 +489,14 @@ class MainWindow(QMainWindow):
         fps = self.video_fps if self.video_fps > 0 else 25.0
         target = self.current_video_frame + round(seconds * fps)
         self.video_reader.seek(target)
-        self.play_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
-        )
 
     def step_video_frame(self, delta: int) -> None:
         if self.video_reader is not None:
             # Step relative to the frame currently shown, not the decoder's
             # potentially-ahead internal position.
-            self.video_reader.seek(self.current_video_frame + delta)
-            self.play_button.setIcon(
-                self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+            self.video_reader.step(delta, from_frame=self.current_video_frame)
+            self._set_transport_icon(
+                self.play_button, QStyle.StandardPixmap.SP_MediaPlay
             )
 
     def toggle_video_playback(self) -> None:
@@ -475,11 +504,10 @@ class MainWindow(QMainWindow):
             return
         playing = not self.video_reader.is_playing()
         self.video_reader.set_playing(playing)
-        self.play_button.setIcon(
-            self.style().standardIcon(
-                QStyle.StandardPixmap.SP_MediaPause if playing
-                else QStyle.StandardPixmap.SP_MediaPlay
-            )
+        self._set_transport_icon(
+            self.play_button,
+            QStyle.StandardPixmap.SP_MediaPause if playing
+            else QStyle.StandardPixmap.SP_MediaPlay,
         )
         if not playing and self.source is not None:
             # A paused frame is the inspection target: ensure it receives a
