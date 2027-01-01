@@ -220,3 +220,40 @@ def test_ctrl_c_closes_window_through_normal_shutdown(qapp, monkeypatch) -> None
 
     timer.stop()
     window.closeEvent = lambda event: None
+
+
+def test_auto_detect_control_switches_between_image_and_video_modes(qapp) -> None:
+    window = MainWindow()
+
+    assert window.auto_detect_button.isVisible() is False
+    assert window.auto_detect_video_checkbox.isVisible() is False
+    window._set_auto_detect_mode(True)
+    assert window.auto_detect_button.isHidden()
+    assert not window.auto_detect_video_checkbox.isHidden()
+    assert window.auto_detect_video_checkbox.isChecked()
+
+    window._set_auto_detect_mode(False)
+    assert not window.auto_detect_button.isHidden()
+    assert window.auto_detect_video_checkbox.isHidden()
+
+    window.close()
+    qapp.processEvents()
+
+
+def test_video_auto_detect_checkbox_controls_timer(qapp) -> None:
+    window = MainWindow()
+
+    class FakeReader:
+        def is_playing(self):
+            return True
+
+    window.video_reader = FakeReader()
+    window.toggle_video_auto_detection(True)
+    assert window.video_auto_detect_timer.isActive()
+
+    window.toggle_video_auto_detection(False)
+    assert not window.video_auto_detect_timer.isActive()
+
+    window.video_reader = None
+    window.close()
+    qapp.processEvents()
