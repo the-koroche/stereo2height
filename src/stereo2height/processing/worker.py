@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from threading import Event
-
-import cv2
 import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QThread, Signal
