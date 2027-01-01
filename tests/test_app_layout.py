@@ -185,3 +185,12 @@ def test_auto_detect_button_is_available_but_requires_source(qapp) -> None:
 
     window.close()
     qapp.processEvents()
+
+
+
+def test_video_auto_detect_timer_uses_100ms_interval(qapp) -> None:
+    window = MainWindow()
+    assert window.video_auto_detect_timer.interval() == 100
+    assert not window.video_auto_detect_timer.isActive()
+    window.close()
+    qapp.processEvents()

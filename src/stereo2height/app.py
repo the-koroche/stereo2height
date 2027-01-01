@@ -141,11 +141,15 @@ class MainWindow(QMainWindow):
         self.export_progress: QProgressDialog | None = None
         self.auto_detect_worker: AutoDetectWorker | None = None
         self.auto_detect_workers: list[AutoDetectWorker] = []
+        self.auto_detect_worker_is_video = False
         self.source_generation = 0
         self.resolution_controller = AdaptiveResolutionController()
         self.video_poll_timer = QTimer(self)
         self.video_poll_timer.setInterval(15)
         self.video_poll_timer.timeout.connect(self.poll_video_frame)
+        self.video_auto_detect_timer = QTimer(self)
+        self.video_auto_detect_timer.setInterval(100)
+        self.video_auto_detect_timer.timeout.connect(self.tick_video_auto_detect)
 
         self.input_preview = ImagePreview("Open an autostereogram to get started")
         self.output_preview = ImagePreview("Progressive depth preview")
@@ -375,6 +379,9 @@ class MainWindow(QMainWindow):
 
     def stop_video(self) -> None:
         self.video_poll_timer.stop()
+        self.video_auto_detect_timer.stop()
+        if self.auto_detect_worker is not None and self.auto_detect_worker_is_video:
+            self.auto_detect_worker.cancel()
         self.request_id += 1
         self.pending_request = None
         if self.worker is not None:
@@ -450,10 +457,15 @@ class MainWindow(QMainWindow):
         self.progress_label.setText(
             f"Video · {width}×{height} · {fps:.2f} source FPS"
         )
-        self.statusBar().showMessage("Video opened", 3000)
+        self.statusBar().showMessage(
+            "Video opened · automatic parameter detection active", 4000
+        )
+        if self.video_reader.is_playing():
+            self.video_auto_detect_timer.start()
 
     def video_failed(self, message: str) -> None:
         self.video_poll_timer.stop()
+        self.video_auto_detect_timer.stop()
         self.video_controls.setEnabled(False)
         self.export_video_button.setEnabled(False)
         self.wait_full_resolution.setEnabled(False)
@@ -461,6 +473,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message, 5000)
 
     def video_ended(self) -> None:
+        self.video_auto_detect_timer.stop()
+        if self.auto_detect_worker is not None and self.auto_detect_worker_is_video:
+            self.auto_detect_worker.cancel()
         self._set_transport_icon(
             self.play_button, QStyle.StandardPixmap.SP_MediaPlay
         )
@@ -528,6 +543,12 @@ class MainWindow(QMainWindow):
         playing = not self.video_reader.is_playing()
         self.video_reader.set_playing(playing)
         self.auto_detect_button.setEnabled(not playing and self.source is not None)
+        if playing:
+            self.video_auto_detect_timer.start()
+        else:
+            self.video_auto_detect_timer.stop()
+            if self.auto_detect_worker is not None and self.auto_detect_worker_is_video:
+                self.auto_detect_worker.cancel()
         self._set_transport_icon(
             self.play_button,
             QStyle.StandardPixmap.SP_MediaPause if playing
@@ -575,51 +596,105 @@ class MainWindow(QMainWindow):
         if self.source is None:
             return
         if self.video_reader is not None and self.video_reader.is_playing():
-            self.statusBar().showMessage("Pause video before detecting parameters", 4000)
+            self.statusBar().showMessage(
+                "Video parameter detection runs automatically during playback", 4000
+            )
             return
-
         if self.auto_detect_worker is not None:
-            self.auto_detect_worker.cancel()
+            return
+        self.launch_auto_detection(
+            self.source,
+            self.source_generation,
+            video_continuous=False,
+        )
 
-        generation = self.source_generation
-        worker = AutoDetectWorker(self.source)
+    def tick_video_auto_detect(self) -> None:
+        """Sample the latest displayed frame at up to 10 detections per second."""
+        reader = self.video_reader
+        if reader is None or not reader.is_playing() or self.source is None:
+            return
+        # Never queue detections: if analysis takes longer than 100 ms, this
+        # tick is skipped and the next one will use the newest available frame.
+        if self.auto_detect_worker is not None:
+            return
+        self.launch_auto_detection(
+            self.source,
+            self.source_generation,
+            video_continuous=True,
+        )
+
+    def launch_auto_detection(
+        self,
+        image: np.ndarray,
+        generation: int,
+        video_continuous: bool,
+    ) -> None:
+        worker = AutoDetectWorker(image)
         self.auto_detect_worker = worker
+        self.auto_detect_worker_is_video = video_continuous
         self.auto_detect_workers.append(worker)
         worker.detected.connect(
-            lambda result, source_generation=generation:
-                self.apply_auto_detection(result, source_generation)
+            lambda result, source_generation=generation, continuous=video_continuous:
+                self.apply_auto_detection(result, source_generation, continuous)
         )
         worker.failed.connect(
-            lambda message, source_generation=generation:
-                self.auto_detection_failed(message, source_generation)
+            lambda message, source_generation=generation, continuous=video_continuous:
+                self.auto_detection_failed(message, source_generation, continuous)
         )
         worker.finished.connect(lambda w=worker: self.cleanup_auto_detect_worker(w))
-        self.auto_detect_button.setEnabled(False)
-        self.progress_label.setText("Analysing autostereogram…")
+        if not video_continuous:
+            self.auto_detect_button.setEnabled(False)
+            self.progress_label.setText("Analysing autostereogram…")
         worker.start()
 
-    def apply_auto_detection(self, result, generation: int) -> None:
-        if generation != self.source_generation:
+    def apply_auto_detection(
+        self,
+        result,
+        generation: int,
+        video_continuous: bool = False,
+    ) -> None:
+        if video_continuous:
+            if self.video_reader is None or not self.video_reader.is_playing():
+                return
+        elif generation != self.source_generation:
             return
 
-        period = min(self.period_slider.maximum(), max(self.period_slider.minimum(), result.period))
+        period = min(
+            self.period_slider.maximum(),
+            max(self.period_slider.minimum(), result.period),
+        )
         disparity_range = min(
             self.range_slider.maximum(),
             max(self.range_slider.minimum(), result.disparity_range),
         )
+        changed = (
+            period != self.period_slider.value()
+            or disparity_range != self.range_slider.value()
+        )
+        if not changed:
+            return
         self.period_slider.blockSignals(True)
         self.range_slider.blockSignals(True)
         self.period_slider.setValue(period)
         self.range_slider.setValue(disparity_range)
         self.period_slider.blockSignals(False)
         self.range_slider.blockSignals(False)
-        self.schedule_processing()
-        self.progress_label.setText(
-            f"Auto detected · period {period} px · range {disparity_range} px · "
-            f"confidence {result.confidence:.0%}"
-        )
+        self.schedule_processing(cancel_active=not video_continuous)
+        if not video_continuous:
+            self.progress_label.setText(
+                f"Auto detected · period {period} px · range {disparity_range} px · "
+                f"confidence {result.confidence:.0%}"
+            )
 
-    def auto_detection_failed(self, message: str, generation: int) -> None:
+    def auto_detection_failed(
+        self,
+        message: str,
+        generation: int,
+        video_continuous: bool = False,
+    ) -> None:
+        if video_continuous:
+            # A transient low-confidence frame is normal during playback.
+            return
         if generation == self.source_generation:
             self.progress_label.setText(f"Auto Detect failed: {message}")
 
@@ -628,6 +703,7 @@ class MainWindow(QMainWindow):
             self.auto_detect_workers.remove(worker)
         if self.auto_detect_worker is worker:
             self.auto_detect_worker = None
+            self.auto_detect_worker_is_video = False
         worker.deleteLater()
         self.auto_detect_button.setEnabled(
             self.source is not None

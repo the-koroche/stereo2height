@@ -38,3 +38,18 @@ def test_pipeline_preserves_positional_cancel_argument() -> None:
     cancelled.set()
     image = np.zeros((64, 256), dtype=np.uint8)
     assert list(iter_progressive_depth(image, 32, 4, 5, cancelled)) == []
+
+
+
+def test_pipeline_clamps_period_that_does_not_fit_coarse_levels() -> None:
+    image = np.random.default_rng(23).integers(0, 256, (64, 64), dtype=np.uint8)
+    updates = list(
+        iter_progressive_depth(
+            image,
+            period=416,
+            disparity_range=51,
+            max_scale=0.125,
+        )
+    )
+    assert len(updates) == 1
+    assert updates[0].depth.shape == (8, 8)

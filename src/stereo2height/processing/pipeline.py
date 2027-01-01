@@ -60,7 +60,10 @@ def iter_progressive_depth(
         width = max(2, round(image.shape[1] * scale))
         height = max(2, round(image.shape[0] * scale))
         level = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
-        level_period = max(1, round(period * scale))
+        # Rounding a valid source-scale period can make it equal to or
+        # wider than a coarse pyramid level. Clamp the period first, then
+        # constrain disparity to the overlap that actually exists at this level.
+        level_period = min(width - 1, max(1, round(period * scale)))
         level_range = max(0, round(disparity_range * scale))
 
         prior = None
@@ -72,7 +75,8 @@ def iter_progressive_depth(
 
         level_range = min(
             level_range,
-            max(0, min(level_period - 1, width - level_period - 1)),
+            level_period - 1,
+            width - level_period - 1,
         )
         if prior is not None:
             prior = np.clip(prior, -level_range, level_range).astype(np.float32)
