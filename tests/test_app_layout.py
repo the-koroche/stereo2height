@@ -190,7 +190,7 @@ def test_transport_icons_follow_window_text_palette(qapp) -> None:
         if image.pixelColor(x, y).alpha() > 0
     ]
     assert visible_colors
-    assert all(color == expected for color in visible_colors)
+    assert all(color.rgb() == expected.rgb() for color in visible_colors)
 
     window.close()
     qapp.processEvents()
