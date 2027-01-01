@@ -6,6 +6,7 @@ import os
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QSizePolicy
 
 from stereo2height.app import MainWindow
@@ -64,6 +65,77 @@ def test_progress_text_does_not_steal_preview_width(qapp) -> None:
         "A longer progress message changed output preview width: "
         f"{expected_preview_width} -> {window.output_preview.width()}"
     )
+
+    window.close()
+    qapp.processEvents()
+
+
+
+def test_slider_changes_cascade_without_input_delay(qapp, monkeypatch) -> None:
+    """Start immediately, then run only the newest request after cancellation."""
+    import stereo2height.app as app_module
+
+    created = []
+
+    class FakeWorker(QObject):
+        update_ready = Signal(object)
+        failed = Signal(str)
+        finished = Signal()
+
+        def __init__(self, image, period, disparity_range):
+            super().__init__()
+            self.image = image.copy()
+            self.period = period
+            self.disparity_range = disparity_range
+            self.cancelled = False
+            self.running = False
+            created.append(self)
+
+        def start(self):
+            self.running = True
+
+        def cancel(self):
+            self.cancelled = True
+
+        def wait(self):
+            self.running = False
+
+        def deleteLater(self):
+            super().deleteLater()
+
+        def finish(self):
+            self.running = False
+            self.finished.emit()
+
+    monkeypatch.setattr(app_module, "ProcessingWorker", FakeWorker)
+    window = MainWindow()
+    window.source = np.zeros((64, 512), dtype=np.uint8)
+
+    first_value = window.period_slider.value() + 1
+    window.period_slider.setValue(first_value)
+
+    assert len(created) == 1
+    first = created[0]
+    assert first.period == first_value
+    assert not first.cancelled
+
+    second_value = first_value + 1
+    third_value = first_value + 2
+    window.period_slider.setValue(second_value)
+    window.period_slider.setValue(third_value)
+
+    assert first.cancelled
+    assert len(created) == 1
+    assert window.pending_request is not None
+    assert window.pending_request[1] == third_value
+
+    first.finish()
+
+    assert len(created) == 2
+    latest = created[1]
+    assert latest.period == third_value
+    assert latest.running
+    assert window.pending_request is None
 
     window.close()
     qapp.processEvents()
