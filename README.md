@@ -10,7 +10,7 @@ Early experimental implementation. The reconstruction algorithm is a starting po
 
 - Load PNG, JPEG, BMP, TIFF, and WebP images.
 - Load video files containing autostereograms.
-- Icon-based play/pause, five-second seeking, frame stepping, and playback speeds from −2× to 2× (excluding zero). Reverse playback uses frame-accurate seeking; inter-frame codecs may run more slowly in reverse.
+- Icon-based play/pause, five-second seeking without interrupting playback, frame stepping, and playback speeds from 0.25× to 2×.
 - Decode video on a dedicated thread with a latest-frame mailbox; frames are not queued behind slow processing.
 - Adapt reconstruction resolution during playback based on measured processing time. Optionally wait for each frame's full-resolution result before decoding the next frame.
 - Adjust the pattern period and disparity range.
