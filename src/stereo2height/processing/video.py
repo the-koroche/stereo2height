@@ -158,3 +158,40 @@ class VideoReader(QThread):
     def _publish(self, index: int, frame: np.ndarray) -> None:
         with self._mailbox_lock:
             self._latest = (index, frame)
+
+
+class AdaptiveResolutionController:
+    """Adjust playback reconstruction scale using measured processing latency."""
+
+    LEVELS = (0.125, 0.25, 0.5, 1.0)
+
+    def __init__(self, initial_scale: float = 1.0, recovery_samples: int = 5) -> None:
+        if initial_scale not in self.LEVELS:
+            raise ValueError("Unsupported initial resolution scale")
+        if recovery_samples < 1:
+            raise ValueError("recovery_samples must be positive")
+        self.max_scale = initial_scale
+        self.recovery_samples = recovery_samples
+        self._fast_samples = 0
+
+    def reset(self) -> None:
+        self.max_scale = 1.0
+        self._fast_samples = 0
+
+    def observe(self, elapsed: float, frame_budget: float) -> float:
+        """Return the new cap after observing one completed reconstruction."""
+        if elapsed < 0 or frame_budget <= 0:
+            raise ValueError("elapsed must be non-negative and frame_budget positive")
+
+        index = self.LEVELS.index(self.max_scale)
+        if elapsed > frame_budget * 1.25:
+            self.max_scale = self.LEVELS[max(0, index - 1)]
+            self._fast_samples = 0
+        elif elapsed < frame_budget * 0.65:
+            self._fast_samples += 1
+            if self._fast_samples >= self.recovery_samples:
+                self.max_scale = self.LEVELS[min(len(self.LEVELS) - 1, index + 1)]
+                self._fast_samples = 0
+        else:
+            self._fast_samples = 0
+        return self.max_scale
