@@ -20,3 +20,11 @@ def test_pipeline_can_be_cancelled_before_start() -> None:
     cancelled.set()
     image = np.zeros((64, 256), dtype=np.uint8)
     assert list(iter_progressive_depth(image, period=32, disparity_range=4, cancelled=cancelled)) == []
+
+
+
+def test_pipeline_stops_at_requested_resolution() -> None:
+    image = np.random.default_rng(14).integers(0, 256, (64, 256), dtype=np.uint8)
+    updates = list(iter_progressive_depth(image, period=32, disparity_range=4, max_scale=0.25))
+    assert [item.scale for item in updates] == [0.125, 0.25]
+    assert updates[-1].depth.shape == (16, 64)
