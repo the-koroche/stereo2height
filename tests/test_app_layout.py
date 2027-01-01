@@ -172,3 +172,88 @@ def test_video_ui_uses_resizable_panel_and_media_controls(qapp) -> None:
     qapp.processEvents()
 
 
+
+
+def test_auto_detect_button_is_available_but_requires_source(qapp) -> None:
+    window = MainWindow()
+    assert window.auto_detect_button.text() == "Auto Detect"
+    assert not window.auto_detect_button.isEnabled()
+
+    window.source = np.zeros((64, 256), dtype=np.uint8)
+    window.auto_detect_button.setEnabled(True)
+    assert window.auto_detect_button.isEnabled()
+
+    window.close()
+    qapp.processEvents()
+
+
+
+def test_video_auto_detect_timer_uses_100ms_interval(qapp) -> None:
+    window = MainWindow()
+    assert window.video_auto_detect_timer.interval() == 100
+    assert not window.video_auto_detect_timer.isActive()
+    window.close()
+    qapp.processEvents()
+
+
+def test_ctrl_c_closes_window_through_normal_shutdown(qapp, monkeypatch) -> None:
+    import signal
+    import stereo2height.app as app_module
+
+    registered = {}
+    monkeypatch.setattr(
+        app_module.signal,
+        "signal",
+        lambda signum, handler: registered.update({signum: handler}),
+    )
+    window = MainWindow()
+    closed = []
+    monkeypatch.setattr(window, "close", lambda: closed.append(True))
+
+    timer = app_module.install_sigint_handler(window)
+
+    assert timer.isActive()
+    assert timer.interval() == 200
+    assert signal.SIGINT in registered
+    registered[signal.SIGINT](signal.SIGINT, None)
+    assert closed == [True]
+
+    timer.stop()
+    window.closeEvent = lambda event: None
+
+
+def test_auto_detect_control_switches_between_image_and_video_modes(qapp) -> None:
+    window = MainWindow()
+
+    assert window.auto_detect_button.isVisible() is False
+    assert window.auto_detect_video_checkbox.isVisible() is False
+    window._set_auto_detect_mode(True)
+    assert window.auto_detect_button.isHidden()
+    assert not window.auto_detect_video_checkbox.isHidden()
+    assert window.auto_detect_video_checkbox.isChecked()
+
+    window._set_auto_detect_mode(False)
+    assert not window.auto_detect_button.isHidden()
+    assert window.auto_detect_video_checkbox.isHidden()
+
+    window.close()
+    qapp.processEvents()
+
+
+def test_video_auto_detect_checkbox_controls_timer(qapp) -> None:
+    window = MainWindow()
+
+    class FakeReader:
+        def is_playing(self):
+            return True
+
+    window.video_reader = FakeReader()
+    window.toggle_video_auto_detection(True)
+    assert window.video_auto_detect_timer.isActive()
+
+    window.toggle_video_auto_detection(False)
+    assert not window.video_auto_detect_timer.isActive()
+
+    window.video_reader = None
+    window.close()
+    qapp.processEvents()

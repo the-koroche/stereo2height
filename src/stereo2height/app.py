@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from stereo2height.processing.autodetect_worker import AutoDetectWorker
 from stereo2height.processing.engine import ReconstructionConfig
 from stereo2height.processing.export import VideoExportWorker
 from stereo2height.processing.matching import as_grayscale
@@ -138,10 +140,17 @@ class MainWindow(QMainWindow):
         self.position_dragging = False
         self.export_worker: VideoExportWorker | None = None
         self.export_progress: QProgressDialog | None = None
+        self.auto_detect_worker: AutoDetectWorker | None = None
+        self.auto_detect_workers: list[AutoDetectWorker] = []
+        self.auto_detect_worker_is_video = False
+        self.source_generation = 0
         self.resolution_controller = AdaptiveResolutionController()
         self.video_poll_timer = QTimer(self)
         self.video_poll_timer.setInterval(15)
         self.video_poll_timer.timeout.connect(self.poll_video_frame)
+        self.video_auto_detect_timer = QTimer(self)
+        self.video_auto_detect_timer.setInterval(100)
+        self.video_auto_detect_timer.timeout.connect(self.tick_video_auto_detect)
 
         self.input_preview = ImagePreview("Open an autostereogram to get started")
         self.output_preview = ImagePreview("Progressive depth preview")
@@ -152,6 +161,17 @@ class MainWindow(QMainWindow):
         self.invert_button = QPushButton("Invert depth")
         self.invert_button.setCheckable(True)
         self.open_button = QPushButton("Open…")
+        self.auto_detect_button = QPushButton("Auto Detect")
+        self.auto_detect_button.setEnabled(False)
+        self.auto_detect_button.setToolTip(
+            "Estimate the pattern period and disparity search range automatically."
+        )
+        self.auto_detect_video_checkbox = QCheckBox("Auto Detect")
+        self.auto_detect_video_checkbox.setChecked(True)
+        self.auto_detect_video_checkbox.setToolTip(
+            "Automatically update reconstruction parameters while video is playing."
+        )
+        self.auto_detect_video_checkbox.hide()
         self.save_button = QPushButton("Export depth map…")
         self.export_video_button = QPushButton("Export video…")
         self.wait_full_resolution = QCheckBox("Wait for 100% frame")
@@ -171,6 +191,8 @@ class MainWindow(QMainWindow):
         controls_widget = QWidget()
         controls = QVBoxLayout(controls_widget)
         controls.addWidget(self.open_button)
+        controls.addWidget(self.auto_detect_button)
+        controls.addWidget(self.auto_detect_video_checkbox)
         controls.addWidget(QLabel("Pattern period"))
         controls.addWidget(self.period_slider)
         controls.addWidget(self.period_value)
@@ -248,6 +270,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(container)
 
         self.open_button.clicked.connect(self.open_file)
+        self.auto_detect_button.clicked.connect(self.start_auto_detection)
+        self.auto_detect_video_checkbox.toggled.connect(
+            self.toggle_video_auto_detection
+        )
         self.wait_full_resolution.toggled.connect(self.change_wait_full_resolution)
         self.export_video_button.clicked.connect(self.export_video)
         self.play_button.clicked.connect(self.toggle_video_playback)
@@ -362,8 +388,24 @@ class MainWindow(QMainWindow):
         slider.setValue(value)
         return slider
 
+    def _set_auto_detect_mode(self, video: bool) -> None:
+        self.auto_detect_button.setVisible(not video)
+        self.auto_detect_video_checkbox.setVisible(video)
+
+    def toggle_video_auto_detection(self, enabled: bool) -> None:
+        if not enabled:
+            self.video_auto_detect_timer.stop()
+            if self.auto_detect_worker is not None and self.auto_detect_worker_is_video:
+                self.auto_detect_worker.cancel()
+            return
+        if self.video_reader is not None and self.video_reader.is_playing():
+            self.video_auto_detect_timer.start()
+
     def stop_video(self) -> None:
         self.video_poll_timer.stop()
+        self.video_auto_detect_timer.stop()
+        if self.auto_detect_worker is not None and self.auto_detect_worker_is_video:
+            self.auto_detect_worker.cancel()
         self.request_id += 1
         self.pending_request = None
         if self.worker is not None:
@@ -376,6 +418,7 @@ class MainWindow(QMainWindow):
             reader.deleteLater()
         self.video_controls.hide()
         self.video_controls.setEnabled(False)
+        self._set_auto_detect_mode(False)
 
     def open_file(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(
@@ -398,6 +441,11 @@ class MainWindow(QMainWindow):
     def open_video_path(self, filename: str) -> None:
         self.stop_video()
         self.source = None
+        self.source_generation += 1
+        self._set_auto_detect_mode(True)
+        self.auto_detect_button.setEnabled(False)
+        if self.auto_detect_worker is not None:
+            self.auto_detect_worker.cancel()
         self.result = None
         self.input_preview.clear()
         self.input_preview.setText("Opening video…")
@@ -435,10 +483,15 @@ class MainWindow(QMainWindow):
         self.progress_label.setText(
             f"Video · {width}×{height} · {fps:.2f} source FPS"
         )
-        self.statusBar().showMessage("Video opened", 3000)
+        self.statusBar().showMessage(
+            "Video opened · automatic parameter detection active", 4000
+        )
+        if self.video_reader.is_playing() and self.auto_detect_video_checkbox.isChecked():
+            self.video_auto_detect_timer.start()
 
     def video_failed(self, message: str) -> None:
         self.video_poll_timer.stop()
+        self.video_auto_detect_timer.stop()
         self.video_controls.setEnabled(False)
         self.export_video_button.setEnabled(False)
         self.wait_full_resolution.setEnabled(False)
@@ -446,6 +499,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message, 5000)
 
     def video_ended(self) -> None:
+        self.video_auto_detect_timer.stop()
+        if self.auto_detect_worker is not None and self.auto_detect_worker_is_video:
+            self.auto_detect_worker.cancel()
         self._set_transport_icon(
             self.play_button, QStyle.StandardPixmap.SP_MediaPlay
         )
@@ -463,6 +519,8 @@ class MainWindow(QMainWindow):
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         self.current_video_frame = frame_index
         self.source = as_grayscale(rgb)
+        self.source_generation += 1
+        self.auto_detect_button.setEnabled(not reader.is_playing())
         self.input_preview.set_image(rgb)
         if not self.position_dragging:
             self.position_slider.blockSignals(True)
@@ -510,6 +568,13 @@ class MainWindow(QMainWindow):
             return
         playing = not self.video_reader.is_playing()
         self.video_reader.set_playing(playing)
+        self.auto_detect_button.setEnabled(not playing and self.source is not None)
+        if playing and self.auto_detect_video_checkbox.isChecked():
+            self.video_auto_detect_timer.start()
+        else:
+            self.video_auto_detect_timer.stop()
+            if self.auto_detect_worker is not None and self.auto_detect_worker_is_video:
+                self.auto_detect_worker.cancel()
         self._set_transport_icon(
             self.play_button,
             QStyle.StandardPixmap.SP_MediaPause if playing
@@ -532,6 +597,7 @@ class MainWindow(QMainWindow):
 
     def open_image_path(self, filename: str) -> None:
         self.stop_video()
+        self._set_auto_detect_mode(False)
         self.wait_full_resolution.setEnabled(False)
         self.wait_full_resolution.setChecked(False)
         self.export_video_button.setEnabled(False)
@@ -543,11 +609,138 @@ class MainWindow(QMainWindow):
             return
 
         self.source = as_grayscale(rgb)
+        self.source_generation += 1
+        self.auto_detect_button.setEnabled(True)
+        if self.auto_detect_worker is not None:
+            self.auto_detect_worker.cancel()
         self.result = None
         self.input_preview.set_image(rgb)
         self.period_slider.setMaximum(max(8, self.source.shape[1] // 2 - 1))
         self.save_button.setEnabled(False)
         self.schedule_processing()
+
+    def start_auto_detection(self) -> None:
+        if self.source is None:
+            return
+        if self.video_reader is not None and self.video_reader.is_playing():
+            self.statusBar().showMessage(
+                "Video parameter detection runs automatically during playback", 4000
+            )
+            return
+        if self.auto_detect_worker is not None:
+            return
+        self.launch_auto_detection(
+            self.source,
+            self.source_generation,
+            video_continuous=False,
+        )
+
+    def tick_video_auto_detect(self) -> None:
+        """Sample the latest displayed frame at up to 10 detections per second."""
+        reader = self.video_reader
+        if (
+            reader is None
+            or not reader.is_playing()
+            or self.source is None
+            or not self.auto_detect_video_checkbox.isChecked()
+        ):
+            return
+        # Never queue detections: if analysis takes longer than 100 ms, this
+        # tick is skipped and the next one will use the newest available frame.
+        if self.auto_detect_worker is not None:
+            return
+        self.launch_auto_detection(
+            self.source,
+            self.source_generation,
+            video_continuous=True,
+        )
+
+    def launch_auto_detection(
+        self,
+        image: np.ndarray,
+        generation: int,
+        video_continuous: bool,
+    ) -> None:
+        worker = AutoDetectWorker(image, fast=video_continuous)
+        self.auto_detect_worker = worker
+        self.auto_detect_worker_is_video = video_continuous
+        self.auto_detect_workers.append(worker)
+        worker.detected.connect(
+            lambda result, source_generation=generation, continuous=video_continuous:
+                self.apply_auto_detection(result, source_generation, continuous)
+        )
+        worker.failed.connect(
+            lambda message, source_generation=generation, continuous=video_continuous:
+                self.auto_detection_failed(message, source_generation, continuous)
+        )
+        worker.finished.connect(lambda w=worker: self.cleanup_auto_detect_worker(w))
+        if not video_continuous:
+            self.auto_detect_button.setEnabled(False)
+            self.progress_label.setText("Analysing autostereogram…")
+        worker.start()
+
+    def apply_auto_detection(
+        self,
+        result,
+        generation: int,
+        video_continuous: bool = False,
+    ) -> None:
+        if video_continuous:
+            if self.video_reader is None or not self.video_reader.is_playing():
+                return
+        elif generation != self.source_generation:
+            return
+
+        period = min(
+            self.period_slider.maximum(),
+            max(self.period_slider.minimum(), result.period),
+        )
+        disparity_range = min(
+            self.range_slider.maximum(),
+            max(self.range_slider.minimum(), result.disparity_range),
+        )
+        changed = (
+            period != self.period_slider.value()
+            or disparity_range != self.range_slider.value()
+        )
+        if not changed:
+            return
+        self.period_slider.blockSignals(True)
+        self.range_slider.blockSignals(True)
+        self.period_slider.setValue(period)
+        self.range_slider.setValue(disparity_range)
+        self.period_slider.blockSignals(False)
+        self.range_slider.blockSignals(False)
+        self.schedule_processing(cancel_active=not video_continuous)
+        if not video_continuous:
+            self.progress_label.setText(
+                f"Auto detected · period {period} px · range {disparity_range} px · "
+                f"confidence {result.confidence:.0%}"
+            )
+
+    def auto_detection_failed(
+        self,
+        message: str,
+        generation: int,
+        video_continuous: bool = False,
+    ) -> None:
+        if video_continuous:
+            # A transient low-confidence frame is normal during playback.
+            return
+        if generation == self.source_generation:
+            self.progress_label.setText(f"Auto Detect failed: {message}")
+
+    def cleanup_auto_detect_worker(self, worker: AutoDetectWorker) -> None:
+        if worker in self.auto_detect_workers:
+            self.auto_detect_workers.remove(worker)
+        if self.auto_detect_worker is worker:
+            self.auto_detect_worker = None
+            self.auto_detect_worker_is_video = False
+        worker.deleteLater()
+        self.auto_detect_button.setEnabled(
+            self.source is not None
+            and (self.video_reader is None or not self.video_reader.is_playing())
+        )
 
     def schedule_processing(self, *_args, cancel_active: bool = True) -> None:
         self.period_value.setText(f"{self.period_slider.value()} px")
@@ -754,11 +947,28 @@ class MainWindow(QMainWindow):
             worker.cancel()
         for worker in self.workers:
             worker.wait()
+        for worker in self.auto_detect_workers:
+            worker.cancel()
+        for worker in self.auto_detect_workers:
+            worker.wait()
         super().closeEvent(event)
+
+
+def install_sigint_handler(window: MainWindow) -> QTimer:
+    """Make Ctrl+C close the window through the normal Qt shutdown path."""
+    # A running Qt event loop is mostly inside C++; this timer periodically
+    # returns control to Python so its SIGINT handler can be dispatched.
+    signal_timer = QTimer(window)
+    signal_timer.setInterval(200)
+    signal_timer.timeout.connect(lambda: None)
+    signal_timer.start()
+    signal.signal(signal.SIGINT, lambda *_: window.close())
+    return signal_timer
 
 
 def main() -> int:
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()
+    install_sigint_handler(window)
     return app.exec()
