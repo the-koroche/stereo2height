@@ -51,3 +51,11 @@ def test_estimate_period_rejects_too_narrow_image() -> None:
     image = np.zeros((16, 16), dtype=np.uint8)
     with pytest.raises(ValueError):
         estimate_period(image, min_period=8, max_period=400)
+
+
+
+def test_fast_detection_returns_valid_parameters() -> None:
+    image = make_repeating_image(32)
+    result = detect_parameters(image, max_period=128, fast=True)
+    assert result.period == 32
+    assert 1 <= result.disparity_range <= result.period // 2

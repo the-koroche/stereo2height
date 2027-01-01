@@ -629,7 +629,7 @@ class MainWindow(QMainWindow):
         generation: int,
         video_continuous: bool,
     ) -> None:
-        worker = AutoDetectWorker(image)
+        worker = AutoDetectWorker(image, fast=video_continuous)
         self.auto_detect_worker = worker
         self.auto_detect_worker_is_video = video_continuous
         self.auto_detect_workers.append(worker)

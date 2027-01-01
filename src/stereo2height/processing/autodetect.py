@@ -97,6 +97,7 @@ def detect_parameters(
     max_period: int = 400,
     window_size: int = 5,
     cancelled: Event | None = None,
+    fast: bool = False,
 ) -> AutoDetectionResult:
     """Estimate period and a practical disparity search radius."""
     gray = as_grayscale(image)
@@ -108,7 +109,8 @@ def detect_parameters(
     # back to source pixels. Searching half a period covers the unambiguous
     # range while keeping the matching pass bounded.
     height, width = gray.shape
-    scale = min(1.0, 640 / width, 360 / height)
+    max_width, max_height = (320, 180) if fast else (640, 360)
+    scale = min(1.0, max_width / width, max_height / height)
     if scale < 1.0:
         analysis = cv2.resize(
             gray,

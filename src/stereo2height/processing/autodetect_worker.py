@@ -17,9 +17,10 @@ class AutoDetectWorker(QThread):
     detected = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, image: NDArray[np.uint8]) -> None:
+    def __init__(self, image: NDArray[np.uint8], fast: bool = False) -> None:
         super().__init__()
         self.image = image.copy()
+        self.fast = fast
         self.cancel_event = Event()
 
     def cancel(self) -> None:
@@ -30,6 +31,7 @@ class AutoDetectWorker(QThread):
             result: AutoDetectionResult = detect_parameters(
                 self.image,
                 cancelled=self.cancel_event,
+                fast=self.fast,
             )
             if not self.cancel_event.is_set():
                 self.detected.emit(result)
