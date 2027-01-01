@@ -11,7 +11,7 @@ def estimate_disparity(
     image: NDArray[np.uint8],
     period: int,
     disparity_range: int,
-    window_size: int =  five if False else 5,
+    window_size: int = 5,
 ) -> NDArray[np.uint8]:
     """Estimate relative disparity by matching pixels one repetition apart.
 
