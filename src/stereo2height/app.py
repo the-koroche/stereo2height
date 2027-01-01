@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -85,6 +85,7 @@ class MainWindow(QMainWindow):
         self.worker: ProcessingWorker | None = None
         self.workers: list[ProcessingWorker] = []
         self.request_id = 0
+        self.pending_request: tuple[int, int, int] | None = None
 
         self.input_preview = ImagePreview("Open an autostereogram to get started")
         self.output_preview = ImagePreview("Progressive depth preview")
@@ -128,11 +129,6 @@ class MainWindow(QMainWindow):
         container = QWidget()
         container.setLayout(root)
         self.setCentralWidget(container)
-
-        self.debounce = QTimer(self)
-        self.debounce.setSingleShot(True)
-        self.debounce.setInterval(140)
-        self.debounce.timeout.connect(self.start_processing)
 
         self.open_button.clicked.connect(self.open_image)
         self.save_button.clicked.connect(self.save_image)
@@ -219,22 +215,25 @@ class MainWindow(QMainWindow):
         if self.source is None:
             return
         self.request_id += 1
-        # Keep every QThread wrapper alive until its finished signal is handled.
-        # A cancelled worker may still be unwinding in its worker thread.
-        for worker in self.workers:
-            worker.cancel()
-        self.save_button.setEnabled(False)
-        self.progress_label.setText("Waiting for parameter changes…")
-        self._trace_geometry("schedule_processing: after status update")
-        self.debounce.start()
-
-    def start_processing(self) -> None:
-        if self.source is None:
-            return
         period = self.period_slider.value()
         disparity_range = min(self.range_slider.value(), max(0, period - 1))
         disparity_range = min(disparity_range, max(0, self.source.shape[1] - period - 1))
-        request_id = self.request_id
+        # Keep only the newest parameter snapshot. An active worker is asked to
+        # stop; its finished handler will start this request immediately.
+        self.pending_request = (self.request_id, period, disparity_range)
+        if self.worker is not None:
+            self.worker.cancel()
+        self.save_button.setEnabled(False)
+        self.progress_label.setText("Processing latest parameters…")
+        self._trace_geometry("schedule_processing: after status update")
+        if self.worker is None:
+            self.start_processing()
+
+    def start_processing(self) -> None:
+        if self.source is None or self.pending_request is None or self.worker is not None:
+            return
+        request_id, period, disparity_range = self.pending_request
+        self.pending_request = None
         worker = ProcessingWorker(self.source, period, disparity_range)
         self.worker = worker
         self.workers.append(worker)
@@ -280,6 +279,9 @@ class MainWindow(QMainWindow):
         # QThread.finished is emitted only after run() has returned, so it is
         # now safe to schedule destruction of the QObject wrapper.
         worker.deleteLater()
+        # A burst of slider changes is coalesced into one pending request.
+        # Start it only after the previous QThread has fully finished.
+        self.start_processing()
 
     def apply_inversion(self, *_args) -> None:
         if self.result is not None:
@@ -297,7 +299,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Depth map exported", 3000)
 
     def closeEvent(self, event) -> None:
-        self.debounce.stop()
+        self.pending_request = None
         for worker in self.workers:
             worker.cancel()
         for worker in self.workers:
