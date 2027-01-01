@@ -27,3 +27,29 @@ def test_seek_pauses_playback_and_clamps_position() -> None:
 
     assert not reader.is_playing()
     assert reader._seek_to == 19
+
+
+
+def test_reverse_speed_is_supported_and_zero_is_rejected() -> None:
+    reader = VideoReader("unused.mp4")
+    reader.set_speed(-2.0)
+    assert reader._speed == -2.0
+
+    import pytest
+
+    with pytest.raises(ValueError):
+        reader.set_speed(0.0)
+
+
+def test_full_resolution_gate_waits_for_matching_frame() -> None:
+    reader = VideoReader("unused.mp4")
+    reader.set_wait_for_full_resolution(True)
+    with reader._condition:
+        reader._playing = True
+        reader._awaiting_frame = 12
+
+    reader.frame_processed(11)
+    assert reader._awaiting_frame == 12
+
+    reader.frame_processed(12)
+    assert reader._awaiting_frame is None
