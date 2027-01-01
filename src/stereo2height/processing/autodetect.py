@@ -37,7 +37,6 @@ def _horizontal_autocorrelation(
 
     rows = gray.astype(np.float32)
     rows -= rows.mean(axis=1, keepdims=True)
-    rows *= np.hanning(rows.shape[1]).astype(np.float32)[None, :]
     spectrum = np.fft.rfft(rows, axis=1)
     power = spectrum.real * spectrum.real + spectrum.imag * spectrum.imag
     correlation = np.fft.irfft(power, n=rows.shape[1], axis=1).mean(axis=0)
@@ -86,7 +85,7 @@ def estimate_period(
             offset = int(candidates[np.argmax(smooth[candidates])])
 
     period = min_period + offset
-    peak = float(smooth[offset])
+    peak = float(correlation[period])
     confidence = float(np.clip((peak - baseline) / max(1e-6, 1.0 - baseline), 0.0, 1.0))
     return period, confidence
 
