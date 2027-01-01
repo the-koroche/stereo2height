@@ -465,7 +465,7 @@ class MainWindow(QMainWindow):
         if self.video_reader is not None:
             # Step relative to the frame currently shown, not the decoder's
             # potentially-ahead internal position.
-            self.video_reader.step(delta)
+            self.video_reader.seek(self.current_video_frame + delta)
             self.play_button.setIcon(
                 self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
             )
