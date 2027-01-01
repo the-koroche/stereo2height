@@ -23,10 +23,13 @@ from stereo2height.processing.matching import estimate_disparity_field
 from stereo2height.processing.worker import ProcessingWorker
 
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("RUN_PERF_TESTS") != "1",
-    reason="Set RUN_PERF_TESTS=1 to run machine-dependent performance diagnostics",
-)
+pytestmark = [
+    pytest.mark.performance,
+    pytest.mark.skipif(
+        os.environ.get("RUN_PERF_TESTS") != "1",
+        reason="Set RUN_PERF_TESTS=1 to run machine-dependent performance diagnostics",
+    ),
+]
 
 
 @pytest.fixture(scope="module")
@@ -83,6 +86,13 @@ def test_preview_conversion_and_event_loop_latency(qapp) -> None:
     preview.close()
 
     window = MainWindow()
+    assert window.period_slider.hasTracking()
+    slider_values: list[int] = []
+    window.period_slider.valueChanged.connect(slider_values.append)
+    window.period_slider.setSliderDown(True)
+    window.period_slider.setValue(window.period_slider.value() + 1)
+    window.period_slider.setSliderDown(False)
+    assert slider_values, "Slider changes must be delivered while dragging"
     window.source = image
     worker = ProcessingWorker(image, period=96, disparity_range=16)
     window.workers.append(worker)
