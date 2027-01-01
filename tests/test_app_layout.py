@@ -194,3 +194,29 @@ def test_video_auto_detect_timer_uses_100ms_interval(qapp) -> None:
     assert not window.video_auto_detect_timer.isActive()
     window.close()
     qapp.processEvents()
+
+
+def test_ctrl_c_closes_window_through_normal_shutdown(qapp, monkeypatch) -> None:
+    import signal
+    import stereo2height.app as app_module
+
+    registered = {}
+    monkeypatch.setattr(
+        app_module.signal,
+        "signal",
+        lambda signum, handler: registered.update({signum: handler}),
+    )
+    window = MainWindow()
+    closed = []
+    monkeypatch.setattr(window, "close", lambda: closed.append(True))
+
+    timer = app_module.install_sigint_handler(window)
+
+    assert timer.isActive()
+    assert timer.interval() == 200
+    assert signal.SIGINT in registered
+    registered[signal.SIGINT](signal.SIGINT, None)
+    assert closed == [True]
+
+    timer.stop()
+    window.closeEvent = lambda event: None
