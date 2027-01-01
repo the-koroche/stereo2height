@@ -71,7 +71,6 @@ class VideoReader(QThread):
             self._playing = False
             base = self._current_frame if self._seek_to is None else self._seek_to
             self._seek_to = max(0, min(base + delta, max(0, self._frame_count - 1)))
-            self._step_delta = 0
             self._condition.notify_all()
 
     def take_latest_frame(self) -> tuple[int, np.ndarray] | None:
