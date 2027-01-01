@@ -25,13 +25,14 @@ def _horizontal_autocorrelation(
     gray: NDArray[np.uint8],
 ) -> NDArray[np.float32]:
     """Average normalized row-wise autocorrelation over horizontal offsets."""
-    # A bounded analysis image keeps detection responsive for large photographs.
+    # Reduce the number of rows, but preserve horizontal pixel units so the
+    # resulting lag remains directly comparable with the source period.
     height, width = gray.shape
-    scale = min(1.0, 2048 / width, 256 / height)
+    scale = min(1.0, 256 / height)
     if scale < 1.0:
         gray = cv2.resize(
             gray,
-            (max(32, round(width * scale)), max(8, round(height * scale))),
+            (width, max(8, round(height * scale))),
             interpolation=cv2.INTER_AREA,
         )
 
