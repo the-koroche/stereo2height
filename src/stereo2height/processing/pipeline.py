@@ -35,16 +35,20 @@ def iter_progressive_depth(
     period: int,
     disparity_range: int,
     window_size: int = 5,
+    max_scale: float = 1.0,
     cancelled: Event | None = None,
 ) -> Iterator[ProcessingUpdate]:
-    """Yield depth maps at 1/8, 1/4, 1/2, then full resolution."""
+    """Yield progressive depth maps up to the requested maximum resolution."""
     if image.ndim != 2 or image.dtype != np.uint8:
         raise ValueError("Expected a grayscale uint8 image")
     if period < 1 or disparity_range < 0:
         raise ValueError("Invalid period or disparity range")
 
+    if max_scale not in (0.125, 0.25, 0.5, 1.0):
+        raise ValueError("max_scale must be one of 0.125, 0.25, 0.5, or 1.0")
+
     started = perf_counter()
-    scales = (0.125, 0.25, 0.5, 1.0)
+    scales = tuple(scale for scale in (0.125, 0.25, 0.5, 1.0) if scale <= max_scale)
     previous: NDArray[np.float32] | None = None
     previous_scale = scales[0]
 
