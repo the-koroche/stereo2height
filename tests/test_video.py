@@ -19,26 +19,34 @@ def test_mailbox_keeps_only_the_newest_frame() -> None:
     assert reader.take_latest_frame() is None
 
 
-def test_seek_pauses_playback_and_clamps_position() -> None:
+def test_seek_preserves_playback_state_and_clamps_position() -> None:
     reader = VideoReader("unused.mp4")
     reader._frame_count = 20
 
     reader.seek(50)
 
-    assert not reader.is_playing()
+    assert reader.is_playing()
     assert reader._seek_to == 19
 
+    reader.set_playing(False)
+    reader.seek(-5)
+
+    assert not reader.is_playing()
+    assert reader._seek_to == 0
 
 
-def test_reverse_speed_is_supported_and_zero_is_rejected() -> None:
-    reader = VideoReader("unused.mp4")
-    reader.set_speed(-2.0)
-    assert reader._speed == -2.0
 
+def test_only_positive_playback_speeds_are_supported() -> None:
     import pytest
+
+    reader = VideoReader("unused.mp4")
+    reader.set_speed(1.5)
+    assert reader._speed == 1.5
 
     with pytest.raises(ValueError):
         reader.set_speed(0.0)
+    with pytest.raises(ValueError):
+        reader.set_speed(-1.0)
 
 
 def test_full_resolution_gate_waits_for_matching_frame() -> None:
