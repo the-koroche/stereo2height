@@ -33,6 +33,7 @@ class VideoReader(QThread):
         self._speed = 1.0
         self._wait_full_resolution = False
         self._awaiting_frame: int | None = None
+        self._last_processed_frame: int | None = None
         self._frame_count = 0
         self._fps = 0.0
         self._current_frame = 0
@@ -54,6 +55,12 @@ class VideoReader(QThread):
             self._playing = playing
             if not playing:
                 self._awaiting_frame = None
+            elif (
+                self._wait_full_resolution
+                and self._seek_to is None
+                and self._last_processed_frame != self._current_frame
+            ):
+                self._awaiting_frame = self._current_frame
             self._condition.notify_all()
 
     def set_speed(self, speed: float) -> None:
@@ -68,14 +75,21 @@ class VideoReader(QThread):
             self._wait_full_resolution = bool(enabled)
             if not enabled:
                 self._awaiting_frame = None
+            elif (
+                self._playing
+                and self._seek_to is None
+                and self._last_processed_frame != self._current_frame
+            ):
+                self._awaiting_frame = self._current_frame
             self._condition.notify_all()
 
     def frame_processed(self, frame_index: int) -> None:
         """Release playback only after the currently displayed frame is complete."""
         with self._condition:
+            self._last_processed_frame = frame_index
             if self._awaiting_frame == frame_index:
                 self._awaiting_frame = None
-                self._condition.notify_all()
+            self._condition.notify_all()
 
     def seek(self, frame_index: int) -> None:
         with self._condition:
