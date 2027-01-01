@@ -72,3 +72,18 @@ def test_resume_waits_for_current_paused_frame_to_finish() -> None:
 
     reader.frame_processed(7)
     assert reader._awaiting_frame is None
+
+
+
+def test_reconstruction_settings_invalidate_current_frame_readiness() -> None:
+    reader = VideoReader("unused.mp4")
+    reader._current_frame = 4
+    reader._frame_ready = True
+    reader.set_wait_for_full_resolution(True)
+    reader.frame_processed(4)
+
+    reader.invalidate_frame(4)
+    assert not reader._frame_ready
+
+    reader.set_playing(True)
+    assert reader._awaiting_frame == 4
