@@ -83,11 +83,12 @@ def test_slider_changes_cascade_without_input_delay(qapp, monkeypatch) -> None:
         failed = Signal(str)
         finished = Signal()
 
-        def __init__(self, image, period, disparity_range):
+        def __init__(self, image, period, disparity_range, max_scale=1.0):
             super().__init__()
             self.image = image.copy()
             self.period = period
             self.disparity_range = disparity_range
+            self.max_scale = max_scale
             self.cancelled = False
             self.running = False
             created.append(self)
