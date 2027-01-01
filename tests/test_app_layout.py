@@ -43,6 +43,7 @@ def test_output_image_dimensions_do_not_resize_window(qapp) -> None:
     window.close()
     qapp.processEvents()
 
+
 def test_progress_text_does_not_steal_preview_width(qapp) -> None:
     """Long processing status messages must not resize the preview column."""
     window = MainWindow()
@@ -137,5 +138,6 @@ def test_slider_changes_cascade_without_input_delay(qapp, monkeypatch) -> None:
     assert latest.running
     assert window.pending_request is None
 
+    latest.finish()
     window.close()
     qapp.processEvents()
