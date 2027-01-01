@@ -122,7 +122,12 @@ class VideoExportWorker(QThread):
 
         succeeded = succeeded and not self._cancel.is_set()
         if succeeded:
-            temporary_destination.replace(self.destination)
+            try:
+                temporary_destination.replace(self.destination)
+            except OSError as error:
+                succeeded = False
+                temporary_destination.unlink(missing_ok=True)
+                self.failed.emit(f"Could not finalize output video: {error}")
         else:
             temporary_destination.unlink(missing_ok=True)
         self.completed.emit(str(self.destination), succeeded)
