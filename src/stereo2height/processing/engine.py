@@ -19,6 +19,7 @@ class ReconstructionConfig:
     period: int
     disparity_range: int
     window_size: int = 5
+    max_scale: float = 1.0
 
     def __post_init__(self) -> None:
         if self.period < 1:
@@ -27,6 +28,8 @@ class ReconstructionConfig:
             raise ValueError("disparity_range cannot be negative")
         if self.window_size < 1 or self.window_size % 2 == 0:
             raise ValueError("window_size must be a positive odd number")
+        if self.max_scale not in (0.125, 0.25, 0.5, 1.0):
+            raise ValueError("max_scale must be one of 0.125, 0.25, 0.5, or 1.0")
 
 
 class ReconstructionEngine:
@@ -48,5 +51,6 @@ class ReconstructionEngine:
             period=config.period,
             disparity_range=config.disparity_range,
             window_size=config.window_size,
+            max_scale=config.max_scale,
             cancelled=cancelled,
         )
