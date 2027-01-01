@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "stereo2height"
+version = "0.1.0"
+description = "Reconstruct approximate depth maps from autostereograms."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "The Koroche", email = "167686796+the-koroche@users.noreply.github.com" }]
+dependencies = [
+    "numpy>=2.0",
+    "opencv-python-headless>=4.10",
+    "Pillow>=10.0",
+    "PySide6>=6.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.9"]
+
+[project.scripts]
+stereo2height = "stereo2height.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/stereo2height"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
