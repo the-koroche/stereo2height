@@ -156,8 +156,10 @@ class MainWindow(QMainWindow):
         if self.source is None:
             return
         self.request_id += 1
-        if self.worker is not None and self.worker.isRunning():
-            self.worker.cancel()
+        # Keep every QThread wrapper alive until its finished signal is handled.
+        # A cancelled worker may still be unwinding in its worker thread.
+        for worker in self.workers:
+            worker.cancel()
         self.save_button.setEnabled(False)
         self.progress_label.setText("Waiting for parameter changes…")
         self.debounce.start()
@@ -178,7 +180,7 @@ class MainWindow(QMainWindow):
         worker.failed.connect(
             lambda message, generation=request_id: self.processing_failed(message, generation)
         )
-        worker.completed.connect(lambda w=worker: self.cleanup_worker(w))
+        worker.finished.connect(lambda w=worker: self.cleanup_worker(w))
         worker.start()
         self.progress_label.setText("Starting preview…")
 
@@ -203,6 +205,10 @@ class MainWindow(QMainWindow):
     def cleanup_worker(self, worker: ProcessingWorker) -> None:
         if worker in self.workers:
             self.workers.remove(worker)
+        if self.worker is worker:
+            self.worker = None
+        # QThread.finished is emitted only after run() has returned, so it is
+        # now safe to schedule destruction of the QObject wrapper.
         worker.deleteLater()
 
     def apply_inversion(self, *_args) -> None:
