@@ -355,7 +355,9 @@ class MainWindow(QMainWindow):
 
     def step_video_frame(self, delta: int) -> None:
         if self.video_reader is not None:
-            self.video_reader.step(delta)
+            # Step relative to the frame currently shown, not the decoder's
+            # potentially-ahead internal position.
+            self.video_reader.seek(self.current_video_frame + delta)
             self.play_button.setText("Play")
 
     def toggle_video_playback(self) -> None:
