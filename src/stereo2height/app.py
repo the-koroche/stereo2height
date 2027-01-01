@@ -98,6 +98,12 @@ class MainWindow(QMainWindow):
         self.save_button = QPushButton("Export depth map…")
         self.save_button.setEnabled(False)
         self.progress_label = QLabel("Ready")
+        self.progress_label.setWordWrap(True)
+        # Status text changes during progressive processing. Its natural
+        # width must not steal space from the image previews.
+        self.progress_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
 
         controls = QVBoxLayout()
         controls.addWidget(self.open_button)
