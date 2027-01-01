@@ -153,9 +153,9 @@ def test_video_ui_uses_resizable_panel_and_media_controls(qapp) -> None:
     assert splitter.count() == 2
     assert isinstance(window.wait_full_resolution, QCheckBox)
     assert window.open_button.text() == "Open…"
-    assert window.speed_combo.count() == 7
-    assert [window.speed_combo.itemData(i) for i in range(7)] == [
-        -2.0, -1.0, 0.25, 0.5, 1.0, 1.5, 2.0
+    assert window.speed_combo.count() == 5
+    assert [window.speed_combo.itemData(i) for i in range(5)] == [
+        0.25, 0.5, 1.0, 1.5, 2.0
     ]
     assert all(
         isinstance(button, QToolButton)
