@@ -6,7 +6,7 @@ import os
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QSizePolicy
 
 from stereo2height.app import MainWindow
 
@@ -58,7 +58,7 @@ def test_progress_text_does_not_steal_preview_width(qapp) -> None:
     assert window.progress_label.wordWrap()
     assert (
         window.progress_label.sizePolicy().horizontalPolicy()
-        == window.progress_label.sizePolicy().Policy.Ignored
+        == QSizePolicy.Policy.Ignored
     )
     assert window.output_preview.width() == expected_preview_width, (
         "A longer progress message changed output preview width: "
