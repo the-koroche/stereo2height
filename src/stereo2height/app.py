@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -153,8 +154,7 @@ class MainWindow(QMainWindow):
         self.open_button = QPushButton("Open…")
         self.save_button = QPushButton("Export depth map…")
         self.export_video_button = QPushButton("Export video…")
-        self.wait_full_resolution = QPushButton("Wait for full-resolution frame")
-        self.wait_full_resolution.setCheckable(True)
+        self.wait_full_resolution = QCheckBox("Wait for 100% frame")
         self.wait_full_resolution.setToolTip(
             "Pause video decoding until the current frame has a 100% depth result."
         )
