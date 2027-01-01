@@ -23,6 +23,7 @@ class ProcessingWorker(QThread):
         period: int,
         disparity_range: int,
         window_size: int = 5,
+        max_scale: float = 1.0,
     ) -> None:
         super().__init__()
         self.image = image.copy()
@@ -30,6 +31,7 @@ class ProcessingWorker(QThread):
             period=period,
             disparity_range=disparity_range,
             window_size=window_size,
+            max_scale=max_scale,
         )
         self.cancel_event = Event()
         self.engine = ReconstructionEngine()
