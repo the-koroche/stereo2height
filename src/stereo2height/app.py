@@ -143,6 +143,9 @@ class MainWindow(QMainWindow):
         """Print relevant widget geometry when opt-in layout tracing is enabled."""
         if os.environ.get("STEREO2HEIGHT_TRACE_GEOMETRY") != "1":
             return
+        # Qt may deliver an early resize event before __init__ has built the UI.
+        if not hasattr(self, "output_preview") or not hasattr(self, "progress_label"):
+            return
 
         def describe(widget: QWidget | QLabel) -> str:
             geometry = widget.geometry()
