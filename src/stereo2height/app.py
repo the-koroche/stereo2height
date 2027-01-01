@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from stereo2height.processing.autodetect_worker import AutoDetectWorker
 from stereo2height.processing.engine import ReconstructionConfig
 from stereo2height.processing.export import VideoExportWorker
 from stereo2height.processing.matching import as_grayscale
@@ -138,6 +139,9 @@ class MainWindow(QMainWindow):
         self.position_dragging = False
         self.export_worker: VideoExportWorker | None = None
         self.export_progress: QProgressDialog | None = None
+        self.auto_detect_worker: AutoDetectWorker | None = None
+        self.auto_detect_workers: list[AutoDetectWorker] = []
+        self.source_generation = 0
         self.resolution_controller = AdaptiveResolutionController()
         self.video_poll_timer = QTimer(self)
         self.video_poll_timer.setInterval(15)
@@ -152,6 +156,11 @@ class MainWindow(QMainWindow):
         self.invert_button = QPushButton("Invert depth")
         self.invert_button.setCheckable(True)
         self.open_button = QPushButton("Open…")
+        self.auto_detect_button = QPushButton("Auto Detect")
+        self.auto_detect_button.setEnabled(False)
+        self.auto_detect_button.setToolTip(
+            "Estimate the pattern period and disparity search range automatically."
+        )
         self.save_button = QPushButton("Export depth map…")
         self.export_video_button = QPushButton("Export video…")
         self.wait_full_resolution = QCheckBox("Wait for 100% frame")
@@ -171,6 +180,7 @@ class MainWindow(QMainWindow):
         controls_widget = QWidget()
         controls = QVBoxLayout(controls_widget)
         controls.addWidget(self.open_button)
+        controls.addWidget(self.auto_detect_button)
         controls.addWidget(QLabel("Pattern period"))
         controls.addWidget(self.period_slider)
         controls.addWidget(self.period_value)
@@ -248,6 +258,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(container)
 
         self.open_button.clicked.connect(self.open_file)
+        self.auto_detect_button.clicked.connect(self.start_auto_detection)
         self.wait_full_resolution.toggled.connect(self.change_wait_full_resolution)
         self.export_video_button.clicked.connect(self.export_video)
         self.play_button.clicked.connect(self.toggle_video_playback)
@@ -398,6 +409,10 @@ class MainWindow(QMainWindow):
     def open_video_path(self, filename: str) -> None:
         self.stop_video()
         self.source = None
+        self.source_generation += 1
+        self.auto_detect_button.setEnabled(False)
+        if self.auto_detect_worker is not None:
+            self.auto_detect_worker.cancel()
         self.result = None
         self.input_preview.clear()
         self.input_preview.setText("Opening video…")
@@ -463,6 +478,8 @@ class MainWindow(QMainWindow):
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         self.current_video_frame = frame_index
         self.source = as_grayscale(rgb)
+        self.source_generation += 1
+        self.auto_detect_button.setEnabled(not reader.is_playing())
         self.input_preview.set_image(rgb)
         if not self.position_dragging:
             self.position_slider.blockSignals(True)
@@ -510,6 +527,7 @@ class MainWindow(QMainWindow):
             return
         playing = not self.video_reader.is_playing()
         self.video_reader.set_playing(playing)
+        self.auto_detect_button.setEnabled(not playing and self.source is not None)
         self._set_transport_icon(
             self.play_button,
             QStyle.StandardPixmap.SP_MediaPause if playing
@@ -543,11 +561,78 @@ class MainWindow(QMainWindow):
             return
 
         self.source = as_grayscale(rgb)
+        self.source_generation += 1
+        self.auto_detect_button.setEnabled(True)
+        if self.auto_detect_worker is not None:
+            self.auto_detect_worker.cancel()
         self.result = None
         self.input_preview.set_image(rgb)
         self.period_slider.setMaximum(max(8, self.source.shape[1] // 2 - 1))
         self.save_button.setEnabled(False)
         self.schedule_processing()
+
+    def start_auto_detection(self) -> None:
+        if self.source is None:
+            return
+        if self.video_reader is not None and self.video_reader.is_playing():
+            self.statusBar().showMessage("Pause video before detecting parameters", 4000)
+            return
+
+        if self.auto_detect_worker is not None:
+            self.auto_detect_worker.cancel()
+
+        generation = self.source_generation
+        worker = AutoDetectWorker(self.source)
+        self.auto_detect_worker = worker
+        self.auto_detect_workers.append(worker)
+        worker.detected.connect(
+            lambda result, source_generation=generation:
+                self.apply_auto_detection(result, source_generation)
+        )
+        worker.failed.connect(
+            lambda message, source_generation=generation:
+                self.auto_detection_failed(message, source_generation)
+        )
+        worker.finished.connect(lambda w=worker: self.cleanup_auto_detect_worker(w))
+        self.auto_detect_button.setEnabled(False)
+        self.progress_label.setText("Analysing autostereogram…")
+        worker.start()
+
+    def apply_auto_detection(self, result, generation: int) -> None:
+        if generation != self.source_generation:
+            return
+
+        period = min(self.period_slider.maximum(), max(self.period_slider.minimum(), result.period))
+        disparity_range = min(
+            self.range_slider.maximum(),
+            max(self.range_slider.minimum(), result.disparity_range),
+        )
+        self.period_slider.blockSignals(True)
+        self.range_slider.blockSignals(True)
+        self.period_slider.setValue(period)
+        self.range_slider.setValue(disparity_range)
+        self.period_slider.blockSignals(False)
+        self.range_slider.blockSignals(False)
+        self.schedule_processing()
+        self.progress_label.setText(
+            f"Auto detected · period {period} px · range {disparity_range} px · "
+            f"confidence {result.confidence:.0%}"
+        )
+
+    def auto_detection_failed(self, message: str, generation: int) -> None:
+        if generation == self.source_generation:
+            self.progress_label.setText(f"Auto Detect failed: {message}")
+
+    def cleanup_auto_detect_worker(self, worker: AutoDetectWorker) -> None:
+        if worker in self.auto_detect_workers:
+            self.auto_detect_workers.remove(worker)
+        if self.auto_detect_worker is worker:
+            self.auto_detect_worker = None
+        worker.deleteLater()
+        self.auto_detect_button.setEnabled(
+            self.source is not None
+            and (self.video_reader is None or not self.video_reader.is_playing())
+        )
 
     def schedule_processing(self, *_args, cancel_active: bool = True) -> None:
         self.period_value.setText(f"{self.period_slider.value()} px")
@@ -753,6 +838,10 @@ class MainWindow(QMainWindow):
         for worker in self.workers:
             worker.cancel()
         for worker in self.workers:
+            worker.wait()
+        for worker in self.auto_detect_workers:
+            worker.cancel()
+        for worker in self.auto_detect_workers:
             worker.wait()
         super().closeEvent(event)
 
