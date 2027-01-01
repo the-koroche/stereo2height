@@ -59,6 +59,8 @@ def test_full_resolution_gate_waits_for_matching_frame() -> None:
 def test_resume_waits_for_current_paused_frame_to_finish() -> None:
     reader = VideoReader("unused.mp4")
     reader._current_frame = 7
+    reader._playing = False
+    reader._seek_to = None
     reader.set_wait_for_full_resolution(True)
 
     reader.set_playing(True)
