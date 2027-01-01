@@ -146,6 +146,8 @@ class VideoReader(QThread):
                         continue
                     with self._condition:
                         self._current_frame = seek_to
+                        if self._playing and self._wait_full_resolution:
+                            self._awaiting_frame = seek_to
                     deadline = monotonic()
                     self._publish(seek_to, frame)
                     continue
