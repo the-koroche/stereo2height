@@ -29,8 +29,6 @@ packages = ["src/stereo2height"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-
-[tool.pytest.ini_options]
 markers = ["performance: opt-in machine-dependent performance diagnostics"]
 
 [tool.ruff]
