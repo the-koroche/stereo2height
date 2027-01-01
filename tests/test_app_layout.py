@@ -6,7 +6,7 @@ import os
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QObject, Signal, QSize
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QCheckBox, QSplitter, QSizePolicy, QToolButton
 
 from stereo2height.app import MainWindow
