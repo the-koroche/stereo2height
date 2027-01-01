@@ -41,3 +41,29 @@ def test_output_image_dimensions_do_not_resize_window(qapp) -> None:
 
     window.close()
     qapp.processEvents()
+
+def test_progress_text_does_not_steal_preview_width(qapp) -> None:
+    """Long processing status messages must not resize the preview column."""
+    window = MainWindow()
+    window.resize(1100, 720)
+    window.show()
+    qapp.processEvents()
+    expected_preview_width = window.output_preview.width()
+
+    window.progress_label.setText(
+        "Preview 100% · pass 4/4 · match 12.34s · total 56.78s"
+    )
+    qapp.processEvents()
+
+    assert window.progress_label.wordWrap()
+    assert (
+        window.progress_label.sizePolicy().horizontalPolicy()
+        == window.progress_label.sizePolicy().Policy.Ignored
+    )
+    assert window.output_preview.width() == expected_preview_width, (
+        "A longer progress message changed output preview width: "
+        f"{expected_preview_width} -> {window.output_preview.width()}"
+    )
+
+    window.close()
+    qapp.processEvents()
