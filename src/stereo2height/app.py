@@ -116,8 +116,20 @@ class MainWindow(QMainWindow):
 
         self.open_button.clicked.connect(self.open_image)
         self.save_button.clicked.connect(self.save_image)
+
+        # Do not recompute while the user is dragging. With tracking disabled,
+        # valueChanged is emitted when the slider is released (or changed by
+        # the keyboard), avoiding a stream of cancelled background jobs.
+        self.period_slider.setTracking(False)
+        self.range_slider.setTracking(False)
         self.period_slider.valueChanged.connect(self.schedule_processing)
         self.range_slider.valueChanged.connect(self.schedule_processing)
+        self.period_slider.sliderMoved.connect(
+            lambda value: self.period_value.setText(f"{value} px")
+        )
+        self.range_slider.sliderMoved.connect(
+            lambda value: self.range_value.setText(f"{value} px")
+        )
         self.invert_button.toggled.connect(self.apply_inversion)
 
     @staticmethod
