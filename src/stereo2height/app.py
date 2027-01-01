@@ -14,17 +14,26 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QProgressDialog,
     QPushButton,
     QSlider,
     QSizePolicy,
+    QSplitter,
+    QStyle,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from stereo2height.processing.engine import ReconstructionConfig
+from stereo2height.processing.export import VideoExportWorker
 from stereo2height.processing.matching import as_grayscale
 from stereo2height.processing.worker import ProcessingWorker
 from stereo2height.processing.video import AdaptiveResolutionController, VideoReader
@@ -78,6 +87,38 @@ class ImagePreview(QLabel):
             )
 
 
+class VideoExportDialog(QDialog):
+    """Choose the reconstruction scale used for offline video export."""
+
+    SCALES = (0.125, 0.25, 0.5, 1.0)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Export depth video")
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(
+            "Every source frame will be reconstructed. Output dimensions "
+            "will match the selected resolution."
+        ))
+        form = QFormLayout()
+        self.scale_combo = QComboBox()
+        for scale in self.SCALES:
+            self.scale_combo.addItem(f"{scale * 100:g}%", scale)
+        self.scale_combo.setCurrentIndex(3)
+        form.addRow("Output resolution", self.scale_combo)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    @property
+    def scale(self) -> float:
+        return float(self.scale_combo.currentData())
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -94,6 +135,8 @@ class MainWindow(QMainWindow):
         self.video_fps = 0.0
         self.current_video_frame = 0
         self.position_dragging = False
+        self.export_worker: VideoExportWorker | None = None
+        self.export_progress: QProgressDialog | None = None
         self.resolution_controller = AdaptiveResolutionController()
         self.video_poll_timer = QTimer(self)
         self.video_poll_timer.setInterval(15)
@@ -107,9 +150,15 @@ class MainWindow(QMainWindow):
         self.range_value = QLabel("24 px")
         self.invert_button = QPushButton("Invert depth")
         self.invert_button.setCheckable(True)
-        self.open_button = QPushButton("Open image…")
-        self.open_video_button = QPushButton("Open video…")
+        self.open_button = QPushButton("Open…")
         self.save_button = QPushButton("Export depth map…")
+        self.export_video_button = QPushButton("Export video…")
+        self.wait_full_resolution = QPushButton("Wait for full-resolution frame")
+        self.wait_full_resolution.setCheckable(True)
+        self.wait_full_resolution.setToolTip(
+            "Pause video decoding until the current frame has a 100% depth result."
+        )
+        self.wait_full_resolution.setEnabled(False)
         self.save_button.setEnabled(False)
         self.progress_label = QLabel("Ready")
         self.progress_label.setWordWrap(True)
@@ -119,9 +168,9 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
 
-        controls = QVBoxLayout()
+        controls_widget = QWidget()
+        controls = QVBoxLayout(controls_widget)
         controls.addWidget(self.open_button)
-        controls.addWidget(self.open_video_button)
         controls.addWidget(QLabel("Pattern period"))
         controls.addWidget(self.period_slider)
         controls.addWidget(self.period_value)
@@ -129,9 +178,12 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.range_slider)
         controls.addWidget(self.range_value)
         controls.addWidget(self.invert_button)
+        controls.addWidget(self.wait_full_resolution)
         controls.addWidget(self.progress_label)
         controls.addStretch()
         controls.addWidget(self.save_button)
+        controls.addWidget(self.export_video_button)
+        self.export_video_button.setEnabled(False)
 
         previews = QHBoxLayout()
         previews.addWidget(self.input_preview, 1)
@@ -140,19 +192,31 @@ class MainWindow(QMainWindow):
         self.video_controls = QWidget()
         video_bar = QHBoxLayout(self.video_controls)
         video_bar.setContentsMargins(0, 0, 0, 0)
-        self.play_button = QPushButton("Pause")
-        self.backward_button = QPushButton("−5 s")
-        self.forward_button = QPushButton("+5 s")
-        self.previous_frame_button = QPushButton("◀|")
-        self.next_frame_button = QPushButton("|▶")
+        self.play_button = self._make_tool_button(
+            QStyle.StandardPixmap.SP_MediaPause, "Pause"
+        )
+        self.backward_button = self._make_tool_button(
+            QStyle.StandardPixmap.SP_MediaSeekBackward, "Seek backward 5 seconds"
+        )
+        self.forward_button = self._make_tool_button(
+            QStyle.StandardPixmap.SP_MediaSeekForward, "Seek forward 5 seconds"
+        )
+        self.previous_frame_button = self._make_tool_button(
+            QStyle.StandardPixmap.SP_MediaSkipBackward, "Previous frame"
+        )
+        self.next_frame_button = self._make_tool_button(
+            QStyle.StandardPixmap.SP_MediaSkipForward, "Next frame"
+        )
         self.position_slider = QSlider(Qt.Orientation.Horizontal)
         self.position_slider.setRange(0, 0)
         self.position_label = QLabel("00:00 / 00:00")
         self.speed_combo = QComboBox()
-        for label, speed in (("0.25×", 0.25), ("0.5×", 0.5), ("1×", 1.0),
-                             ("1.5×", 1.5), ("2×", 2.0)):
+        for label, speed in (
+            ("−2×", -2.0), ("−1×", -1.0), ("0.25×", 0.25),
+            ("0.5×", 0.5), ("1×", 1.0), ("1.5×", 1.5), ("2×", 2.0),
+        ):
             self.speed_combo.addItem(label, speed)
-        self.speed_combo.setCurrentIndex(2)
+        self.speed_combo.setCurrentIndex(4)
         for widget in (
             self.backward_button, self.previous_frame_button, self.play_button,
             self.next_frame_button, self.forward_button,
@@ -164,19 +228,28 @@ class MainWindow(QMainWindow):
         self.video_controls.hide()
         self.video_controls.setEnabled(False)
 
-        preview_column = QVBoxLayout()
+        preview_widget = QWidget()
+        preview_column = QVBoxLayout(preview_widget)
         preview_column.addLayout(previews, 1)
         preview_column.addWidget(self.video_controls)
-        root = QHBoxLayout()
-        root.addLayout(preview_column, 1)
-        root.addLayout(controls)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.addWidget(preview_widget)
+        splitter.addWidget(controls_widget)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
+        splitter.setSizes([820, 280])
+        controls_widget.setMinimumWidth(220)
 
         container = QWidget()
-        container.setLayout(root)
+        root = QHBoxLayout(container)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(splitter)
         self.setCentralWidget(container)
 
-        self.open_button.clicked.connect(self.open_image)
-        self.open_video_button.clicked.connect(self.open_video)
+        self.open_button.clicked.connect(self.open_file)
+        self.wait_full_resolution.toggled.connect(self.change_wait_full_resolution)
+        self.export_video_button.clicked.connect(self.export_video)
         self.play_button.clicked.connect(self.toggle_video_playback)
         self.backward_button.clicked.connect(lambda: self.seek_video_seconds(-5))
         self.forward_button.clicked.connect(lambda: self.seek_video_seconds(5))
@@ -233,6 +306,15 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         self._trace_geometry("resizeEvent")
 
+    def _make_tool_button(self, icon: QStyle.StandardPixmap, tooltip: str) -> QToolButton:
+        button = QToolButton()
+        button.setIcon(self.style().standardIcon(icon))
+        button.setToolTip(tooltip)
+        button.setAccessibleName(tooltip)
+        button.setAutoRaise(True)
+        button.setIconSize(QSize(20, 20))
+        return button
+
     @staticmethod
     def _make_slider(minimum: int, maximum: int, value: int) -> QSlider:
         slider = QSlider(Qt.Orientation.Horizontal)
@@ -255,13 +337,25 @@ class MainWindow(QMainWindow):
         self.video_controls.hide()
         self.video_controls.setEnabled(False)
 
-    def open_video(self) -> None:
+    def open_file(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(
-            self, "Open autostereogram video", "",
+            self,
+            "Open autostereogram",
+            "",
+            "Supported media (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp "
+            "*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.mpg *.mpeg);;"
+            "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;"
             "Videos (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.mpg *.mpeg)",
         )
         if not filename:
             return
+        suffix = Path(filename).suffix.lower()
+        if suffix in {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".mpg", ".mpeg"}:
+            self.open_video_path(filename)
+        else:
+            self.open_image_path(filename)
+
+    def open_video_path(self, filename: str) -> None:
         self.stop_video()
         self.source = None
         self.result = None
@@ -269,8 +363,10 @@ class MainWindow(QMainWindow):
         self.input_preview.setText("Opening video…")
         self.output_preview.clear()
         self.output_preview.setText("Progressive depth preview")
-        self.speed_combo.setCurrentIndex(2)
+        self.speed_combo.setCurrentIndex(4)
         self.save_button.setEnabled(False)
+        self.export_video_button.setEnabled(False)
+        self.wait_full_resolution.setEnabled(True)
         self.progress_label.setText("Opening video…")
         reader = VideoReader(filename)
         self.video_reader = reader
@@ -279,7 +375,10 @@ class MainWindow(QMainWindow):
         reader.ended.connect(self.video_ended)
         self.video_controls.show()
         self.video_controls.setEnabled(False)
-        self.play_button.setText("Pause")
+        self.play_button.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPause)
+        )
+        reader.set_wait_for_full_resolution(self.wait_full_resolution.isChecked())
         self.video_poll_timer.start()
         reader.start()
 
@@ -292,6 +391,7 @@ class MainWindow(QMainWindow):
         self.period_slider.setMaximum(max(8, width // 2 - 1))
         self.position_slider.setRange(0, max(0, frame_count - 1))
         self.video_controls.setEnabled(True)
+        self.export_video_button.setEnabled(True)
         self.progress_label.setText(
             f"Video · {width}×{height} · {fps:.2f} source FPS"
         )
@@ -300,11 +400,15 @@ class MainWindow(QMainWindow):
     def video_failed(self, message: str) -> None:
         self.video_poll_timer.stop()
         self.video_controls.setEnabled(False)
+        self.export_video_button.setEnabled(False)
+        self.wait_full_resolution.setEnabled(False)
         self.progress_label.setText(message)
         self.statusBar().showMessage(message, 5000)
 
     def video_ended(self) -> None:
-        self.play_button.setText("Play")
+        self.play_button.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+        )
         if self.source is not None:
             self.schedule_processing(cancel_active=True)
 
@@ -343,7 +447,9 @@ class MainWindow(QMainWindow):
         self.position_dragging = False
         if self.video_reader is not None:
             self.video_reader.seek(self.position_slider.value())
-            self.play_button.setText("Play")
+            self.play_button.setIcon(
+                self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+            )
 
     def seek_video_seconds(self, seconds: float) -> None:
         if self.video_reader is None:
@@ -351,21 +457,30 @@ class MainWindow(QMainWindow):
         fps = self.video_fps if self.video_fps > 0 else 25.0
         target = self.current_video_frame + round(seconds * fps)
         self.video_reader.seek(target)
-        self.play_button.setText("Play")
+        self.play_button.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+        )
 
     def step_video_frame(self, delta: int) -> None:
         if self.video_reader is not None:
             # Step relative to the frame currently shown, not the decoder's
             # potentially-ahead internal position.
-            self.video_reader.seek(self.current_video_frame + delta)
-            self.play_button.setText("Play")
+            self.video_reader.step(delta)
+            self.play_button.setIcon(
+                self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+            )
 
     def toggle_video_playback(self) -> None:
         if self.video_reader is None:
             return
         playing = not self.video_reader.is_playing()
         self.video_reader.set_playing(playing)
-        self.play_button.setText("Pause" if playing else "Play")
+        self.play_button.setIcon(
+            self.style().standardIcon(
+                QStyle.StandardPixmap.SP_MediaPause if playing
+                else QStyle.StandardPixmap.SP_MediaPlay
+            )
+        )
         if not playing and self.source is not None:
             # A paused frame is the inspection target: ensure it receives a
             # complete full-resolution reconstruction after playback stops.
@@ -375,16 +490,17 @@ class MainWindow(QMainWindow):
         if self.video_reader is not None:
             self.video_reader.set_speed(float(self.speed_combo.itemData(index)))
 
-    def open_image(self) -> None:
-        filename, _ = QFileDialog.getOpenFileName(
-            self,
-            "Open autostereogram",
-            "",
-            "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)",
-        )
-        if not filename:
-            return
+    def change_wait_full_resolution(self, enabled: bool) -> None:
+        if self.video_reader is not None:
+            self.video_reader.set_wait_for_full_resolution(enabled)
+            if enabled and self.source is not None:
+                self.schedule_processing(cancel_active=True)
+
+    def open_image_path(self, filename: str) -> None:
         self.stop_video()
+        self.wait_full_resolution.setEnabled(False)
+        self.wait_full_resolution.setChecked(False)
+        self.export_video_button.setEnabled(False)
         try:
             with Image.open(filename) as image:
                 rgb = np.asarray(image.convert("RGB"))
@@ -426,7 +542,10 @@ class MainWindow(QMainWindow):
         self.pending_request = None
         max_scale = 1.0
         if self.video_reader is not None and self.video_reader.is_playing():
-            max_scale = self.resolution_controller.max_scale
+            if self.wait_full_resolution.isChecked():
+                max_scale = 1.0
+            else:
+                max_scale = self.resolution_controller.max_scale
         worker = ProcessingWorker(self.source, period, disparity_range, max_scale=max_scale)
         self.worker = worker
         self.workers.append(worker)
@@ -463,6 +582,12 @@ class MainWindow(QMainWindow):
         )
         self.save_button.setEnabled(update.scale == 1.0)
         if update.pass_index == update.pass_count:
+            if (
+                self.video_reader is not None
+                and self.wait_full_resolution.isChecked()
+                and update.scale == 1.0
+            ):
+                self.video_reader.frame_processed(self.current_video_frame)
             self.update_video_adaptive_resolution(update)
         self._trace_geometry("receive_update: after status update")
 
@@ -471,8 +596,10 @@ class MainWindow(QMainWindow):
         if reader is None or not reader.is_playing():
             return
         fps = self.video_fps if self.video_fps > 0 else 25.0
-        speed = float(self.speed_combo.currentData())
+        speed = abs(float(self.speed_combo.currentData()))
         frame_budget = 1.0 / (fps * speed)
+        if self.wait_full_resolution.isChecked():
+            return
         self.resolution_controller.observe(update.elapsed, frame_budget)
 
         processing_fps = 1.0 / max(update.elapsed, 1e-6)
@@ -504,6 +631,73 @@ class MainWindow(QMainWindow):
             self.result = 255 - self.result
             self.output_preview.set_image(self.result)
 
+    def export_video(self) -> None:
+        if self.video_reader is None or self.export_worker is not None:
+            return
+        settings = VideoExportDialog(self)
+        if settings.exec() != QDialog.DialogCode.Accepted:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Export depth video", "depth-video.mp4", "MP4 video (*.mp4)"
+        )
+        if not filename:
+            return
+        if Path(filename).suffix.lower() != ".mp4":
+            filename += ".mp4"
+
+        period = self.period_slider.value()
+        disparity_range = min(self.range_slider.value(), max(0, period - 1))
+        config = ReconstructionConfig(
+            period=period,
+            disparity_range=disparity_range,
+            max_scale=settings.scale,
+        )
+        worker = VideoExportWorker(
+            self.video_reader.filename,
+            filename,
+            config,
+            invert=self.invert_button.isChecked(),
+        )
+        self.export_worker = worker
+        progress = QProgressDialog(
+            "Reconstructing every video frame…", "Cancel", 0,
+            max(1, self.video_frame_count), self,
+        )
+        progress.setWindowTitle("Exporting depth video")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.canceled.connect(worker.cancel)
+        worker.progress.connect(
+            lambda done, total: progress.setValue(done)
+        )
+        worker.failed.connect(
+            lambda message: self.statusBar().showMessage(message, 10000)
+        )
+        worker.completed.connect(
+            lambda path, success: self._video_export_completed(path, success, progress)
+        )
+        worker.finished.connect(lambda: self._cleanup_export_worker(worker))
+        self.export_progress = progress
+        worker.start()
+        progress.show()
+
+    def _video_export_completed(
+        self, filename: str, success: bool, progress: QProgressDialog
+    ) -> None:
+        progress.setValue(progress.maximum())
+        if success:
+            self.statusBar().showMessage(f"Depth video exported: {filename}", 8000)
+        elif self.export_worker is not None:
+            self.statusBar().showMessage("Video export cancelled or failed", 8000)
+
+    def _cleanup_export_worker(self, worker: VideoExportWorker) -> None:
+        if self.export_worker is worker:
+            self.export_worker = None
+        if self.export_progress is not None:
+            self.export_progress.close()
+            self.export_progress = None
+        worker.deleteLater()
+
     def save_image(self) -> None:
         if self.result is None:
             return
@@ -517,6 +711,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self.pending_request = None
         self.stop_video()
+        if self.export_worker is not None:
+            self.export_worker.cancel()
+            self.export_worker.wait()
         for worker in self.workers:
             worker.cancel()
         for worker in self.workers:
