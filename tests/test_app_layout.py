@@ -7,7 +7,7 @@ import os
 import numpy as np
 import pytest
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QApplication, QSizePolicy
+from PySide6.QtWidgets import QApplication, QCheckBox, QSplitter, QSizePolicy, QToolButton
 
 from stereo2height.app import MainWindow
 
@@ -140,5 +140,33 @@ def test_slider_changes_cascade_without_input_delay(qapp, monkeypatch) -> None:
     assert window.pending_request is None
 
     latest.finish()
+    window.close()
+    qapp.processEvents()
+
+
+
+def test_video_ui_uses_resizable_panel_and_media_controls(qapp) -> None:
+    window = MainWindow()
+
+    splitter = window.findChild(QSplitter)
+    assert splitter is not None
+    assert splitter.count() == 2
+    assert isinstance(window.wait_full_resolution, QCheckBox)
+    assert window.open_button.text() == "Open…"
+    assert window.speed_combo.count() == 7
+    assert [window.speed_combo.itemData(i) for i in range(7)] == [
+        -2.0, -1.0, 0.25, 0.5, 1.0, 1.5, 2.0
+    ]
+    assert all(
+        isinstance(button, QToolButton)
+        for button in (
+            window.play_button,
+            window.backward_button,
+            window.forward_button,
+            window.previous_frame_button,
+            window.next_frame_button,
+        )
+    )
+
     window.close()
     qapp.processEvents()
