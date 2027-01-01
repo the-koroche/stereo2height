@@ -264,6 +264,11 @@ class MainWindow(QMainWindow):
         self.stop_video()
         self.source = None
         self.result = None
+        self.input_preview.clear()
+        self.input_preview.setText("Opening video…")
+        self.output_preview.clear()
+        self.output_preview.setText("Progressive depth preview")
+        self.speed_combo.setCurrentIndex(2)
         self.save_button.setEnabled(False)
         self.progress_label.setText("Opening video…")
         reader = VideoReader(filename)
