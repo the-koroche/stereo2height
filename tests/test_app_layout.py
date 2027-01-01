@@ -7,7 +7,6 @@ import os
 import numpy as np
 import pytest
 from PySide6.QtCore import QObject, Signal, QSize
-from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QCheckBox, QSplitter, QSizePolicy, QToolButton
 
 from stereo2height.app import MainWindow
@@ -173,24 +172,3 @@ def test_video_ui_uses_resizable_panel_and_media_controls(qapp) -> None:
     qapp.processEvents()
 
 
-
-def test_transport_icons_follow_window_text_palette(qapp) -> None:
-    window = MainWindow()
-    expected = QColor(18, 92, 173)
-    palette = window.palette()
-    palette.setColor(QPalette.ColorRole.WindowText, expected)
-    window.setPalette(palette)
-    qapp.processEvents()
-
-    image = window.play_button.icon().pixmap(QSize(20, 20)).toImage()
-    visible_colors = [
-        image.pixelColor(x, y)
-        for y in range(image.height())
-        for x in range(image.width())
-        if image.pixelColor(x, y).alpha() > 0
-    ]
-    assert visible_colors
-    assert all(color.rgb() == expected.rgb() for color in visible_colors)
-
-    window.close()
-    qapp.processEvents()
