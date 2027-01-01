@@ -13,8 +13,6 @@ from PySide6.QtCore import QThread, Signal
 class VideoReader(QThread):
     """Decode a video on its own thread and publish only the newest frame.
 
-    Reverse playback uses frame-accurate seeking. This is intentionally bounded
-    in memory; codecs with long GOPs may decode reverse playback more slowly.
     """
 
     opened = Signal(int, float, int, int)
@@ -64,8 +62,8 @@ class VideoReader(QThread):
             self._condition.notify_all()
 
     def set_speed(self, speed: float) -> None:
-        if speed == 0:
-            raise ValueError("Playback speed cannot be zero")
+        if speed <= 0:
+            raise ValueError("Playback speed must be positive")
         with self._condition:
             self._speed = float(speed)
             self._condition.notify_all()
@@ -102,20 +100,24 @@ class VideoReader(QThread):
             self._condition.notify_all()
 
     def seek(self, frame_index: int) -> None:
+        """Jump to a frame without changing the current play/pause state."""
         with self._condition:
-            self._playing = False
+            was_playing = self._playing
             self._awaiting_frame = None
             self._frame_ready = False
             self._seek_to = max(0, min(int(frame_index), max(0, self._frame_count - 1)))
+            self._playing = was_playing
             self._condition.notify_all()
 
-    def step(self, delta: int) -> None:
+    def step(self, delta: int, from_frame: int | None = None) -> None:
+        """Move one frame relative to the displayed frame and pause playback."""
         with self._condition:
+            base_frame = self._current_frame if from_frame is None else int(from_frame)
             self._playing = False
             self._awaiting_frame = None
             self._frame_ready = False
             self._seek_to = max(
-                0, min(self._current_frame + int(delta), max(0, self._frame_count - 1))
+                0, min(base_frame + int(delta), max(0, self._frame_count - 1))
             )
             self._condition.notify_all()
 
@@ -182,28 +184,13 @@ class VideoReader(QThread):
                 if not playing:
                     continue
 
-                if speed > 0:
-                    ok, frame = capture.read()
-                    if not ok:
-                        with self._condition:
-                            self._playing = False
-                        self.ended.emit()
-                        continue
-                    frame_index = int(capture.get(cv2.CAP_PROP_POS_FRAMES)) - 1
-                else:
-                    frame_index = self._current_frame - 1
-                    if frame_index < 0:
-                        with self._condition:
-                            self._playing = False
-                        self.ended.emit()
-                        continue
-                    capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
-                    ok, frame = capture.read()
-                    if not ok:
-                        with self._condition:
-                            self._playing = False
-                        self.ended.emit()
-                        continue
+                ok, frame = capture.read()
+                if not ok:
+                    with self._condition:
+                        self._playing = False
+                    self.ended.emit()
+                    continue
+                frame_index = int(capture.get(cv2.CAP_PROP_POS_FRAMES)) - 1
 
                 with self._condition:
                     self._current_frame = frame_index
@@ -212,7 +199,7 @@ class VideoReader(QThread):
                         self._awaiting_frame = frame_index
                 self._publish(frame_index, frame)
 
-                deadline += 1.0 / (self._fps * abs(speed))
+                deadline += 1.0 / (self._fps * speed)
                 delay = deadline - monotonic()
                 if delay > 0:
                     with self._condition:
