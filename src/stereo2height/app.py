@@ -297,6 +297,8 @@ class MainWindow(QMainWindow):
 
     def video_ended(self) -> None:
         self.play_button.setText("Play")
+        if self.source is not None:
+            self.schedule_processing(cancel_active=True)
 
     def poll_video_frame(self) -> None:
         reader = self.video_reader
@@ -364,7 +366,6 @@ class MainWindow(QMainWindow):
             self.video_reader.set_speed(float(self.speed_combo.itemData(index)))
 
     def open_image(self) -> None:
-        self.stop_video()
         filename, _ = QFileDialog.getOpenFileName(
             self,
             "Open autostereogram",
@@ -373,6 +374,7 @@ class MainWindow(QMainWindow):
         )
         if not filename:
             return
+        self.stop_video()
         try:
             with Image.open(filename) as image:
                 rgb = np.asarray(image.convert("RGB"))
@@ -433,6 +435,11 @@ class MainWindow(QMainWindow):
 
     def receive_update(self, update, generation: int) -> None:
         if generation != self.request_id:
+            # Playback intentionally lets an in-flight frame finish while the
+            # mailbox keeps replacing pending frames. Its timing still informs
+            # the adaptive-resolution controller even though its image is stale.
+            if update.pass_index == update.pass_count:
+                self.update_video_adaptive_resolution(update)
             return
         result = 255 - update.depth if self.invert_button.isChecked() else update.depth
         self._trace_geometry("receive_update: before set_image")
