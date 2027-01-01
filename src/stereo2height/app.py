@@ -191,7 +191,7 @@ class MainWindow(QMainWindow):
         percent = round(update.scale * 100)
         self.progress_label.setText(
             f"Preview {percent}% · pass {update.pass_index}/{update.pass_count} · "
-            f"{update.elapsed:.2f}s"
+            f"match {update.matching_elapsed:.2f}s · total {update.elapsed:.2f}s"
         )
         self.save_button.setEnabled(update.scale == 1.0)
 
@@ -224,7 +224,8 @@ class MainWindow(QMainWindow):
         self.debounce.stop()
         for worker in self.workers:
             worker.cancel()
-            worker.wait(3000)
+        for worker in self.workers:
+            worker.wait()
         super().closeEvent(event)
 
 

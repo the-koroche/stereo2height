@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from threading import Event
 from time import perf_counter
-from collections.abc import Iterator
 
 import cv2
 import numpy as np
@@ -19,11 +19,13 @@ from stereo2height.processing.matching import (
 
 @dataclass(frozen=True)
 class ProcessingUpdate:
-    """One progressively refined depth-map result."""
+    """One progressively refined depth-map result and its basic timings."""
 
     depth: NDArray[np.uint8]
     scale: float
     elapsed: float
+    resize_elapsed: float
+    matching_elapsed: float
     pass_index: int
     pass_count: int
 
@@ -50,6 +52,7 @@ def iter_progressive_depth(
         if cancelled is not None and cancelled.is_set():
             return
 
+        resize_started = perf_counter()
         width = max(2, round(image.shape[1] * scale))
         height = max(2, round(image.shape[0] * scale))
         level = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
@@ -63,11 +66,15 @@ def iter_progressive_depth(
             prior *= scale / previous_scale
             refinement = max(2, round(level_range * 0.25))
 
-        # Keep the search interval valid for narrow pyramid levels.
-        level_range = min(level_range, max(0, min(level_period - 1, width - level_period - 1)))
+        level_range = min(
+            level_range,
+            max(0, min(level_period - 1, width - level_period - 1)),
+        )
         if prior is not None:
             prior = np.clip(prior, -level_range, level_range).astype(np.float32)
+        resize_elapsed = perf_counter() - resize_started
 
+        matching_started = perf_counter()
         field = estimate_disparity_field(
             level,
             level_period,
@@ -77,10 +84,19 @@ def iter_progressive_depth(
             refinement_radius=refinement,
             cancelled=cancelled,
         )
+        matching_elapsed = perf_counter() - matching_started
         if cancelled is not None and cancelled.is_set():
             return
 
         previous = field
         previous_scale = scale
         depth = normalize_disparity(field, level_range)
-        yield ProcessingUpdate(depth, scale, perf_counter() - started, index, len(scales))
+        yield ProcessingUpdate(
+            depth=depth,
+            scale=scale,
+            elapsed=perf_counter() - started,
+            resize_elapsed=resize_elapsed,
+            matching_elapsed=matching_elapsed,
+            pass_index=index,
+            pass_count=len(scales),
+        )
