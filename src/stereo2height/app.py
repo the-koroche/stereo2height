@@ -337,7 +337,13 @@ class MainWindow(QMainWindow):
             QEvent.Type.PaletteChange,
             QEvent.Type.ApplicationPaletteChange,
             QEvent.Type.StyleChange,
-        ) and hasattr(self, "play_button"):
+        ) and all(
+            hasattr(self, name)
+            for name in (
+                "play_button", "backward_button", "forward_button",
+                "previous_frame_button", "next_frame_button",
+            )
+        ):
             self._refresh_transport_icons()
 
     def _make_tool_button(self, icon: QStyle.StandardPixmap, tooltip: str) -> QToolButton:
