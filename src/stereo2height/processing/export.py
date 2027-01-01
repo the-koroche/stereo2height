@@ -57,8 +57,12 @@ class VideoExportWorker(QThread):
             max(2, round(source_width * scale) // 2 * 2),
             max(2, round(source_height * scale) // 2 * 2),
         )
+        temporary_destination = self.destination.with_name(
+            f".{self.destination.stem}.partial{self.destination.suffix}"
+        )
+        temporary_destination.unlink(missing_ok=True)
         writer = cv2.VideoWriter(
-            str(self.destination),
+            str(temporary_destination),
             cv2.VideoWriter_fourcc(*"mp4v"),
             fps,
             output_size,
@@ -67,6 +71,7 @@ class VideoExportWorker(QThread):
         if not writer.isOpened():
             capture.release()
             writer.release()
+            temporary_destination.unlink(missing_ok=True)
             self.failed.emit(f"Could not create output video: {self.destination}")
             self.completed.emit(str(self.destination), False)
             return
@@ -115,6 +120,9 @@ class VideoExportWorker(QThread):
             capture.release()
             writer.release()
 
-        if not succeeded:
-            self.destination.unlink(missing_ok=True)
-        self.completed.emit(str(self.destination), succeeded and not self._cancel.is_set())
+        succeeded = succeeded and not self._cancel.is_set()
+        if succeeded:
+            temporary_destination.replace(self.destination)
+        else:
+            temporary_destination.unlink(missing_ok=True)
+        self.completed.emit(str(self.destination), succeeded)
