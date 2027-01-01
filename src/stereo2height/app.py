@@ -397,7 +397,7 @@ class MainWindow(QMainWindow):
         self.input_preview.setText("Opening video…")
         self.output_preview.clear()
         self.output_preview.setText("Progressive depth preview")
-        self.speed_combo.setCurrentIndex(4)
+        self.speed_combo.setCurrentIndex(2)
         self.save_button.setEnabled(False)
         self.export_video_button.setEnabled(False)
         self.wait_full_resolution.setEnabled(True)
@@ -440,8 +440,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message, 5000)
 
     def video_ended(self) -> None:
-        self.play_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+        self._set_transport_icon(
+            self.play_button, QStyle.StandardPixmap.SP_MediaPlay
         )
         if self.source is not None:
             self.schedule_processing(cancel_active=True)
@@ -626,7 +626,7 @@ class MainWindow(QMainWindow):
         if reader is None or not reader.is_playing():
             return
         fps = self.video_fps if self.video_fps > 0 else 25.0
-        speed = abs(float(self.speed_combo.currentData()))
+        speed = float(self.speed_combo.currentData())
         frame_budget = 1.0 / (fps * speed)
         if self.wait_full_resolution.isChecked():
             return
