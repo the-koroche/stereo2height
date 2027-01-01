@@ -29,6 +29,7 @@ packages = ["src/stereo2height"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = ["performance: opt-in machine-dependent performance diagnostics"]
 
 [tool.ruff]
 line-length = 100
