@@ -1,4 +1,4 @@
-"""Asynchronous video decoding with a latest-frame mailbox."""
+"""Threaded video decoding and adaptive playback resolution."""
 
 from __future__ import annotations
 
@@ -11,14 +11,13 @@ from PySide6.QtCore import QThread, Signal
 
 
 class VideoReader(QThread):
-    """Own a VideoCapture in one thread and expose only its newest decoded frame.
+    """Decode a video on its own thread and publish only the newest frame.
 
-    Commands are synchronized and applied by the capture-owning thread. Frames
-    are never queued as Qt signals: a single mailbox is overwritten as decoding
-    advances, so a slow consumer cannot accumulate stale frames.
+    Reverse playback uses frame-accurate seeking. This is intentionally bounded
+    in memory; codecs with long GOPs may decode reverse playback more slowly.
     """
 
-    opened = Signal(int, float, int, int)  # frame count, fps, width, height
+    opened = Signal(int, float, int, int)
     failed = Signal(str)
     ended = Signal()
 
@@ -32,6 +31,8 @@ class VideoReader(QThread):
         self._stopping = False
         self._seek_to: int | None = 0
         self._speed = 1.0
+        self._wait_full_resolution = False
+        self._awaiting_frame: int | None = None
         self._frame_count = 0
         self._fps = 0.0
         self._current_frame = 0
@@ -51,26 +52,45 @@ class VideoReader(QThread):
     def set_playing(self, playing: bool) -> None:
         with self._condition:
             self._playing = playing
+            if not playing:
+                self._awaiting_frame = None
             self._condition.notify_all()
 
     def set_speed(self, speed: float) -> None:
-        if speed <= 0:
-            raise ValueError("Playback speed must be positive")
+        if speed == 0:
+            raise ValueError("Playback speed cannot be zero")
         with self._condition:
-            self._speed = speed
+            self._speed = float(speed)
             self._condition.notify_all()
+
+    def set_wait_for_full_resolution(self, enabled: bool) -> None:
+        with self._condition:
+            self._wait_full_resolution = bool(enabled)
+            if not enabled:
+                self._awaiting_frame = None
+            self._condition.notify_all()
+
+    def frame_processed(self, frame_index: int) -> None:
+        """Release playback only after the currently displayed frame is complete."""
+        with self._condition:
+            if self._awaiting_frame == frame_index:
+                self._awaiting_frame = None
+                self._condition.notify_all()
 
     def seek(self, frame_index: int) -> None:
         with self._condition:
             self._playing = False
+            self._awaiting_frame = None
             self._seek_to = max(0, min(int(frame_index), max(0, self._frame_count - 1)))
             self._condition.notify_all()
 
     def step(self, delta: int) -> None:
         with self._condition:
             self._playing = False
-            base = self._current_frame if self._seek_to is None else self._seek_to
-            self._seek_to = max(0, min(base + delta, max(0, self._frame_count - 1)))
+            self._awaiting_frame = None
+            self._seek_to = max(
+                0, min(self._current_frame + int(delta), max(0, self._frame_count - 1))
+            )
             self._condition.notify_all()
 
     def take_latest_frame(self) -> tuple[int, np.ndarray] | None:
@@ -103,10 +123,13 @@ class VideoReader(QThread):
         try:
             while True:
                 with self._condition:
-                    while (
-                        not self._stopping
-                        and not self._playing
-                        and self._seek_to is None
+                    while not self._stopping and (
+                        (not self._playing and self._seek_to is None)
+                        or (
+                            self._playing
+                            and self._wait_full_resolution
+                            and self._awaiting_frame is not None
+                        )
                     ):
                         self._condition.wait()
                     if self._stopping:
@@ -130,27 +153,42 @@ class VideoReader(QThread):
                 if not playing:
                     continue
 
-                ok, frame = capture.read()
-                if not ok:
-                    with self._condition:
-                        self._playing = False
-                    self.ended.emit()
-                    continue
+                if speed > 0:
+                    ok, frame = capture.read()
+                    if not ok:
+                        with self._condition:
+                            self._playing = False
+                        self.ended.emit()
+                        continue
+                    frame_index = int(capture.get(cv2.CAP_PROP_POS_FRAMES)) - 1
+                else:
+                    frame_index = self._current_frame - 1
+                    if frame_index < 0:
+                        with self._condition:
+                            self._playing = False
+                        self.ended.emit()
+                        continue
+                    capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+                    ok, frame = capture.read()
+                    if not ok:
+                        with self._condition:
+                            self._playing = False
+                        self.ended.emit()
+                        continue
 
-                frame_index = int(capture.get(cv2.CAP_PROP_POS_FRAMES)) - 1
                 with self._condition:
                     self._current_frame = frame_index
+                    if self._wait_full_resolution:
+                        self._awaiting_frame = frame_index
                 self._publish(frame_index, frame)
 
-                deadline += 1.0 / (self._fps * speed)
+                deadline += 1.0 / (self._fps * abs(speed))
                 delay = deadline - monotonic()
                 if delay > 0:
                     with self._condition:
                         if not self._stopping:
                             self._condition.wait(timeout=delay)
                 else:
-                    # Decoding is behind real time. Do not build a frame queue;
-                    # continue from the newest frame the decoder can produce.
                     deadline = monotonic()
         finally:
             capture.release()
