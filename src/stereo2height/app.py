@@ -520,6 +520,8 @@ class MainWindow(QMainWindow):
         self.range_value.setText(f"{self.range_slider.value()} px")
         if self.source is None:
             return
+        if self.video_reader is not None and self.wait_full_resolution.isChecked():
+            self.video_reader.invalidate_frame(self.current_video_frame)
         self.request_id += 1
         period = self.period_slider.value()
         disparity_range = min(self.range_slider.value(), max(0, period - 1))
