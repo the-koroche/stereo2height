@@ -1,6 +1,5 @@
 """Tests for adaptive video processing resolution."""
 
-
 import pytest
 
 from stereo2height.processing.video import AdaptiveResolutionController
