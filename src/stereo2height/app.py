@@ -6,12 +6,14 @@ import os
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from stereo2height.processing.matching import as_grayscale
 from stereo2height.processing.worker import ProcessingWorker
+from stereo2height.processing.video import VideoReader
 
 
 class ImagePreview(QLabel):
@@ -86,6 +89,14 @@ class MainWindow(QMainWindow):
         self.workers: list[ProcessingWorker] = []
         self.request_id = 0
         self.pending_request: tuple[int, int, int] | None = None
+        self.video_reader: VideoReader | None = None
+        self.video_frame_count = 0
+        self.video_fps = 0.0
+        self.current_video_frame = 0
+        self.position_dragging = False
+        self.video_poll_timer = QTimer(self)
+        self.video_poll_timer.setInterval(15)
+        self.video_poll_timer.timeout.connect(self.poll_video_frame)
 
         self.input_preview = ImagePreview("Open an autostereogram to get started")
         self.output_preview = ImagePreview("Progressive depth preview")
@@ -96,6 +107,7 @@ class MainWindow(QMainWindow):
         self.invert_button = QPushButton("Invert depth")
         self.invert_button.setCheckable(True)
         self.open_button = QPushButton("Open image…")
+        self.open_video_button = QPushButton("Open video…")
         self.save_button = QPushButton("Export depth map…")
         self.save_button.setEnabled(False)
         self.progress_label = QLabel("Ready")
@@ -108,6 +120,7 @@ class MainWindow(QMainWindow):
 
         controls = QVBoxLayout()
         controls.addWidget(self.open_button)
+        controls.addWidget(self.open_video_button)
         controls.addWidget(QLabel("Pattern period"))
         controls.addWidget(self.period_slider)
         controls.addWidget(self.period_value)
@@ -122,8 +135,36 @@ class MainWindow(QMainWindow):
         previews = QHBoxLayout()
         previews.addWidget(self.input_preview, 1)
         previews.addWidget(self.output_preview, 1)
+
+        self.video_controls = QWidget()
+        video_bar = QHBoxLayout(self.video_controls)
+        video_bar.setContentsMargins(0, 0, 0, 0)
+        self.play_button = QPushButton("Pause")
+        self.backward_button = QPushButton("−5 s")
+        self.forward_button = QPushButton("+5 s")
+        self.previous_frame_button = QPushButton("◀|")
+        self.next_frame_button = QPushButton("|▶")
+        self.position_slider = QSlider(Qt.Orientation.Horizontal)
+        self.position_slider.setRange(0, 0)
+        self.position_label = QLabel("00:00 / 00:00")
+        self.speed_combo = QComboBox()
+        for label, speed in (("0.25×", 0.25), ("0.5×", 0.5), ("1×", 1.0),
+                             ("1.5×", 1.5), ("2×", 2.0)):
+            self.speed_combo.addItem(label, speed)
+        self.speed_combo.setCurrentIndex(2)
+        for widget in (
+            self.backward_button, self.previous_frame_button, self.play_button,
+            self.next_frame_button, self.forward_button, self.position_slider,
+            self.position_label, self.speed_combo,
+        ):
+            video_bar.addWidget(widget)
+        self.video_controls.hide()
+
+        preview_column = QVBoxLayout()
+        preview_column.addLayout(previews, 1)
+        preview_column.addWidget(self.video_controls)
         root = QHBoxLayout()
-        root.addLayout(previews, 1)
+        root.addLayout(preview_column, 1)
         root.addLayout(controls)
 
         container = QWidget()
@@ -131,6 +172,15 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(container)
 
         self.open_button.clicked.connect(self.open_image)
+        self.open_video_button.clicked.connect(self.open_video)
+        self.play_button.clicked.connect(self.toggle_video_playback)
+        self.backward_button.clicked.connect(lambda: self.seek_video_seconds(-5))
+        self.forward_button.clicked.connect(lambda: self.seek_video_seconds(5))
+        self.previous_frame_button.clicked.connect(lambda: self.step_video_frame(-1))
+        self.next_frame_button.clicked.connect(lambda: self.step_video_frame(1))
+        self.position_slider.sliderPressed.connect(self.begin_position_drag)
+        self.position_slider.sliderReleased.connect(self.finish_position_drag)
+        self.speed_combo.currentIndexChanged.connect(self.change_video_speed)
         self.save_button.clicked.connect(self.save_image)
 
         # Keep live tracking: parameter changes should update the preview
@@ -186,7 +236,122 @@ class MainWindow(QMainWindow):
         slider.setValue(value)
         return slider
 
+    def stop_video(self) -> None:
+        self.video_poll_timer.stop()
+        reader = self.video_reader
+        self.video_reader = None
+        if reader is not None:
+            reader.stop()
+            reader.wait()
+            reader.deleteLater()
+        self.video_controls.hide()
+
+    def open_video(self) -> None:
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Open autostereogram video", "",
+            "Videos (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.mpg *.mpeg)",
+        )
+        if not filename:
+            return
+        self.stop_video()
+        self.source = None
+        self.result = None
+        self.save_button.setEnabled(False)
+        self.progress_label.setText("Opening video…")
+        reader = VideoReader(filename)
+        self.video_reader = reader
+        reader.opened.connect(self.video_opened)
+        reader.failed.connect(self.video_failed)
+        reader.ended.connect(self.video_ended)
+        self.video_controls.show()
+        self.play_button.setText("Pause")
+        self.video_poll_timer.start()
+        reader.start()
+
+    def video_opened(self, frame_count: int, fps: float, width: int, height: int) -> None:
+        if self.video_reader is None:
+            return
+        self.video_frame_count = frame_count
+        self.video_fps = fps
+        self.position_slider.setRange(0, max(0, frame_count - 1))
+        self.progress_label.setText(
+            f"Video · {width}×{height} · {fps:.2f} source FPS"
+        )
+        self.statusBar().showMessage("Video opened", 3000)
+
+    def video_failed(self, message: str) -> None:
+        self.video_poll_timer.stop()
+        self.progress_label.setText(message)
+        self.statusBar().showMessage(message, 5000)
+
+    def video_ended(self) -> None:
+        self.play_button.setText("Play")
+
+    def poll_video_frame(self) -> None:
+        reader = self.video_reader
+        if reader is None:
+            return
+        item = reader.take_latest_frame()
+        if item is None:
+            return
+        frame_index, bgr = item
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        self.current_video_frame = frame_index
+        self.source = as_grayscale(rgb)
+        self.input_preview.set_image(rgb)
+        if not self.position_dragging:
+            self.position_slider.blockSignals(True)
+            self.position_slider.setValue(frame_index)
+            self.position_slider.blockSignals(False)
+        self.update_video_position_label(frame_index)
+        self.schedule_processing(cancel_active=not reader.is_playing())
+
+    def update_video_position_label(self, frame_index: int) -> None:
+        fps = self.video_fps if self.video_fps > 0 else 25.0
+        current = max(0, frame_index) / fps
+        duration = self.video_frame_count / fps
+        def stamp(seconds: float) -> str:
+            total = int(seconds)
+            return f"{total // 60:02d}:{total % 60:02d}"
+        self.position_label.setText(f"{stamp(current)} / {stamp(duration)}")
+
+    def begin_position_drag(self) -> None:
+        self.position_dragging = True
+
+    def finish_position_drag(self) -> None:
+        self.position_dragging = False
+        if self.video_reader is not None:
+            self.video_reader.seek(self.position_slider.value())
+
+    def seek_video_seconds(self, seconds: float) -> None:
+        if self.video_reader is None:
+            return
+        fps = self.video_fps if self.video_fps > 0 else 25.0
+        target = self.current_video_frame + round(seconds * fps)
+        self.video_reader.seek(target)
+
+    def step_video_frame(self, delta: int) -> None:
+        if self.video_reader is not None:
+            self.video_reader.step(delta)
+            self.play_button.setText("Play")
+
+    def toggle_video_playback(self) -> None:
+        if self.video_reader is None:
+            return
+        playing = not self.video_reader.is_playing()
+        self.video_reader.set_playing(playing)
+        self.play_button.setText("Pause" if playing else "Play")
+        if not playing and self.source is not None:
+            # A paused frame is the inspection target: ensure it receives a
+            # complete full-resolution reconstruction after playback stops.
+            self.schedule_processing(cancel_active=True)
+
+    def change_video_speed(self, index: int) -> None:
+        if self.video_reader is not None:
+            self.video_reader.set_speed(float(self.speed_combo.itemData(index)))
+
     def open_image(self) -> None:
+        self.stop_video()
         filename, _ = QFileDialog.getOpenFileName(
             self,
             "Open autostereogram",
@@ -209,7 +374,7 @@ class MainWindow(QMainWindow):
         self.save_button.setEnabled(False)
         self.schedule_processing()
 
-    def schedule_processing(self, *_args) -> None:
+    def schedule_processing(self, *_args, cancel_active: bool = True) -> None:
         self.period_value.setText(f"{self.period_slider.value()} px")
         self.range_value.setText(f"{self.range_slider.value()} px")
         if self.source is None:
@@ -221,7 +386,7 @@ class MainWindow(QMainWindow):
         # Keep only the newest parameter snapshot. An active worker is asked to
         # stop; its finished handler will start this request immediately.
         self.pending_request = (self.request_id, period, disparity_range)
-        if self.worker is not None:
+        if self.worker is not None and cancel_active:
             self.worker.cancel()
         self.save_button.setEnabled(False)
         self.progress_label.setText("Processing latest parameters…")
@@ -300,6 +465,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self.pending_request = None
+        self.stop_video()
         for worker in self.workers:
             worker.cancel()
         for worker in self.workers:
