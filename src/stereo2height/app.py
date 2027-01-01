@@ -94,6 +94,8 @@ class MainWindow(QMainWindow):
         self.video_fps = 0.0
         self.current_video_frame = 0
         self.position_dragging = False
+        self.video_max_scale = 1.0
+        self.video_fast_samples = 0
         self.video_poll_timer = QTimer(self)
         self.video_poll_timer.setInterval(15)
         self.video_poll_timer.timeout.connect(self.poll_video_frame)
@@ -154,10 +156,12 @@ class MainWindow(QMainWindow):
         self.speed_combo.setCurrentIndex(2)
         for widget in (
             self.backward_button, self.previous_frame_button, self.play_button,
-            self.next_frame_button, self.forward_button, self.position_slider,
-            self.position_label, self.speed_combo,
+            self.next_frame_button, self.forward_button,
         ):
             video_bar.addWidget(widget)
+        video_bar.addWidget(self.position_slider, 1)
+        video_bar.addWidget(self.position_label)
+        video_bar.addWidget(self.speed_combo)
         self.video_controls.hide()
 
         preview_column = QVBoxLayout()
@@ -238,6 +242,10 @@ class MainWindow(QMainWindow):
 
     def stop_video(self) -> None:
         self.video_poll_timer.stop()
+        self.request_id += 1
+        self.pending_request = None
+        if self.worker is not None:
+            self.worker.cancel()
         reader = self.video_reader
         self.video_reader = None
         if reader is not None:
@@ -273,6 +281,9 @@ class MainWindow(QMainWindow):
             return
         self.video_frame_count = frame_count
         self.video_fps = fps
+        self.video_max_scale = 1.0
+        self.video_fast_samples = 0
+        self.period_slider.setMaximum(max(8, width // 2 - 1))
         self.position_slider.setRange(0, max(0, frame_count - 1))
         self.progress_label.setText(
             f"Video · {width}×{height} · {fps:.2f} source FPS"
@@ -322,6 +333,7 @@ class MainWindow(QMainWindow):
         self.position_dragging = False
         if self.video_reader is not None:
             self.video_reader.seek(self.position_slider.value())
+            self.play_button.setText("Play")
 
     def seek_video_seconds(self, seconds: float) -> None:
         if self.video_reader is None:
@@ -329,6 +341,7 @@ class MainWindow(QMainWindow):
         fps = self.video_fps if self.video_fps > 0 else 25.0
         target = self.current_video_frame + round(seconds * fps)
         self.video_reader.seek(target)
+        self.play_button.setText("Play")
 
     def step_video_frame(self, delta: int) -> None:
         if self.video_reader is not None:
@@ -399,7 +412,10 @@ class MainWindow(QMainWindow):
             return
         request_id, period, disparity_range = self.pending_request
         self.pending_request = None
-        worker = ProcessingWorker(self.source, period, disparity_range)
+        max_scale = 1.0
+        if self.video_reader is not None and self.video_reader.is_playing():
+            max_scale = self.video_max_scale
+        worker = ProcessingWorker(self.source, period, disparity_range, max_scale=max_scale)
         self.worker = worker
         self.workers.append(worker)
         worker.update_ready.connect(
@@ -429,7 +445,36 @@ class MainWindow(QMainWindow):
             f"match {update.matching_elapsed:.2f}s · total {update.elapsed:.2f}s"
         )
         self.save_button.setEnabled(update.scale == 1.0)
+        if update.pass_index == update.pass_count:
+            self.update_video_adaptive_resolution(update)
         self._trace_geometry("receive_update: after status update")
+
+    def update_video_adaptive_resolution(self, update) -> None:
+        reader = self.video_reader
+        if reader is None or not reader.is_playing():
+            return
+        fps = self.video_fps if self.video_fps > 0 else 25.0
+        speed = float(self.speed_combo.currentData())
+        frame_budget = 1.0 / (fps * speed)
+        levels = (0.125, 0.25, 0.5, 1.0)
+        current = self.video_max_scale
+        if update.elapsed > frame_budget * 1.25:
+            self.video_max_scale = levels[max(0, levels.index(current) - 1)]
+            self.video_fast_samples = 0
+        elif update.elapsed < frame_budget * 0.65:
+            self.video_fast_samples += 1
+            if self.video_fast_samples >= 5:
+                self.video_max_scale = levels[min(len(levels) - 1, levels.index(current) + 1)]
+                self.video_fast_samples = 0
+        else:
+            self.video_fast_samples = 0
+
+        processing_fps = 1.0 / max(update.elapsed, 1e-6)
+        self.progress_label.setText(
+            f"Video playback · {processing_fps:.1f} processing FPS · "
+            f"{self.video_fps:.1f} source FPS · "
+            f"resolution {round(self.video_max_scale * 100)}%"
+        )
 
     def processing_failed(self, message: str, generation: int) -> None:
         if generation == self.request_id:
