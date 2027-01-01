@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -37,6 +37,14 @@ class ImagePreview(QLabel):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setStyleSheet("background: #202124; color: #b0b0b0; border-radius: 6px;")
         self._pixmap: QPixmap | None = None
+
+    def sizeHint(self) -> QSize:
+        # QLabel normally derives this from its pixmap. Progressive processing
+        # emits several resolutions, so keep the layout's preferred size fixed.
+        return QSize(320, 240)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(320, 240)
 
     def set_image(self, image: np.ndarray) -> None:
         image = np.ascontiguousarray(image)
