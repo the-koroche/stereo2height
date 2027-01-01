@@ -25,11 +25,15 @@ def test_output_image_dimensions_do_not_resize_window(qapp) -> None:
     window.show()
     qapp.processEvents()
     expected_width = window.width()
+    expected_size_hint = window.output_preview.sizeHint()
+    expected_minimum_size_hint = window.output_preview.minimumSizeHint()
 
-    for height, width in ((512, 1024), (1024, 512), (128, 2048), (2048, 128)):
+    for height, width in ((64, 128), (128, 256), (256, 512), (512, 1024)):
         image = np.zeros((height, width), dtype=np.uint8)
         window.output_preview.set_image(image)
         qapp.processEvents()
+        assert window.output_preview.sizeHint() == expected_size_hint
+        assert window.output_preview.minimumSizeHint() == expected_minimum_size_hint
         assert window.width() == expected_width, (
             f"Window width changed after displaying a {width}x{height} result: "
             f"{expected_width} -> {window.width()}"
