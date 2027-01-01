@@ -33,7 +33,7 @@ class VideoReader(QThread):
         self._speed = 1.0
         self._wait_full_resolution = False
         self._awaiting_frame: int | None = None
-        self._last_processed_frame: int | None = None
+        self._frame_ready = False
         self._frame_count = 0
         self._fps = 0.0
         self._current_frame = 0
@@ -58,7 +58,7 @@ class VideoReader(QThread):
             elif (
                 self._wait_full_resolution
                 and self._seek_to is None
-                and self._last_processed_frame != self._current_frame
+                and not self._frame_ready
             ):
                 self._awaiting_frame = self._current_frame
             self._condition.notify_all()
@@ -78,7 +78,7 @@ class VideoReader(QThread):
             elif (
                 self._playing
                 and self._seek_to is None
-                and self._last_processed_frame != self._current_frame
+                and not self._frame_ready
             ):
                 self._awaiting_frame = self._current_frame
             self._condition.notify_all()
@@ -86,7 +86,8 @@ class VideoReader(QThread):
     def frame_processed(self, frame_index: int) -> None:
         """Release playback only after the currently displayed frame is complete."""
         with self._condition:
-            self._last_processed_frame = frame_index
+            if frame_index == self._current_frame:
+                self._frame_ready = True
             if self._awaiting_frame == frame_index:
                 self._awaiting_frame = None
             self._condition.notify_all()
@@ -95,6 +96,7 @@ class VideoReader(QThread):
         with self._condition:
             self._playing = False
             self._awaiting_frame = None
+            self._frame_ready = False
             self._seek_to = max(0, min(int(frame_index), max(0, self._frame_count - 1)))
             self._condition.notify_all()
 
@@ -102,6 +104,7 @@ class VideoReader(QThread):
         with self._condition:
             self._playing = False
             self._awaiting_frame = None
+            self._frame_ready = False
             self._seek_to = max(
                 0, min(self._current_frame + int(delta), max(0, self._frame_count - 1))
             )
@@ -160,6 +163,7 @@ class VideoReader(QThread):
                         continue
                     with self._condition:
                         self._current_frame = seek_to
+                        self._frame_ready = False
                         if self._playing and self._wait_full_resolution:
                             self._awaiting_frame = seek_to
                     deadline = monotonic()
@@ -194,6 +198,7 @@ class VideoReader(QThread):
 
                 with self._condition:
                     self._current_frame = frame_index
+                    self._frame_ready = False
                     if self._wait_full_resolution:
                         self._awaiting_frame = frame_index
                 self._publish(frame_index, frame)
