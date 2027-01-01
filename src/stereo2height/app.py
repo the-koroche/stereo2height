@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -138,6 +139,41 @@ class MainWindow(QMainWindow):
         self.range_slider.valueChanged.connect(self.schedule_processing)
         self.invert_button.toggled.connect(self.apply_inversion)
 
+    def _trace_geometry(self, stage: str) -> None:
+        """Print relevant widget geometry when opt-in layout tracing is enabled."""
+        if os.environ.get("STEREO2HEIGHT_TRACE_GEOMETRY") != "1":
+            return
+
+        def describe(widget: QWidget | QLabel) -> str:
+            geometry = widget.geometry()
+            hint = widget.sizeHint()
+            minimum_hint = widget.minimumSizeHint()
+            return (
+                f"geometry={geometry.getRect()} sizeHint={hint.width()}x{hint.height()} "
+                f"minimumSizeHint={minimum_hint.width()}x{minimum_hint.height()}"
+            )
+
+        central = self.centralWidget()
+        central_info = describe(central) if central is not None else "none"
+        layout_info = "none"
+        if central is not None and central.layout() is not None:
+            rect = central.layout().geometry()
+            layout_info = f"geometry={rect.getRect()}"
+
+        print(
+            "[geometry] "
+            f"{stage}: window={self.size().width()}x{self.size().height()} "
+            f"central=({central_info}) layout=({layout_info}) "
+            f"output=({describe(self.output_preview)}) "
+            f"progress=({describe(self.progress_label)}) "
+            f"progress_text={self.progress_label.text()!r}",
+            flush=True,
+        )
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._trace_geometry("resizeEvent")
+
     @staticmethod
     def _make_slider(minimum: int, maximum: int, value: int) -> QSlider:
         slider = QSlider(Qt.Orientation.Horizontal)
@@ -180,6 +216,7 @@ class MainWindow(QMainWindow):
             worker.cancel()
         self.save_button.setEnabled(False)
         self.progress_label.setText("Waiting for parameter changes…")
+        self._trace_geometry("schedule_processing: after status update")
         self.debounce.start()
 
     def start_processing(self) -> None:
@@ -199,21 +236,27 @@ class MainWindow(QMainWindow):
             lambda message, generation=request_id: self.processing_failed(message, generation)
         )
         worker.finished.connect(lambda w=worker: self.cleanup_worker(w))
+        self._trace_geometry("start_processing: before worker.start")
         worker.start()
+        self._trace_geometry("start_processing: after worker.start")
         self.progress_label.setText("Starting preview…")
+        self._trace_geometry("start_processing: after status update")
 
     def receive_update(self, update, generation: int) -> None:
         if generation != self.request_id:
             return
         result = 255 - update.depth if self.invert_button.isChecked() else update.depth
+        self._trace_geometry("receive_update: before set_image")
         self.result = result.copy()
         self.output_preview.set_image(result)
+        self._trace_geometry("receive_update: after set_image")
         percent = round(update.scale * 100)
         self.progress_label.setText(
             f"Preview {percent}% · pass {update.pass_index}/{update.pass_count} · "
             f"match {update.matching_elapsed:.2f}s · total {update.elapsed:.2f}s"
         )
         self.save_button.setEnabled(update.scale == 1.0)
+        self._trace_geometry("receive_update: after status update")
 
     def processing_failed(self, message: str, generation: int) -> None:
         if generation == self.request_id:
