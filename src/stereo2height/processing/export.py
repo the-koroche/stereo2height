@@ -52,9 +52,10 @@ class VideoExportWorker(QThread):
         source_width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
         source_height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
         scale = self.config.max_scale
+        # MP4 encoders commonly require even frame dimensions.
         output_size = (
-            max(2, round(source_width * scale)),
-            max(2, round(source_height * scale)),
+            max(2, round(source_width * scale) // 2 * 2),
+            max(2, round(source_height * scale) // 2 * 2),
         )
         writer = cv2.VideoWriter(
             str(self.destination),
