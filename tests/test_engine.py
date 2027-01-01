@@ -58,3 +58,17 @@ def test_engine_does_not_reuse_previous_request_state() -> None:
 
     for first, repeated in zip(result_a, repeated_a, strict=True):
         np.testing.assert_array_equal(first.depth, repeated.depth)
+
+
+
+def test_engine_supports_bounded_resolution() -> None:
+    image = np.random.default_rng(12).integers(0, 256, (64, 256), dtype=np.uint8)
+    config = ReconstructionConfig(period=32, disparity_range=4, max_scale=0.5)
+    updates = list(ReconstructionEngine().iter_depth(image, config))
+    assert [item.scale for item in updates] == [0.125, 0.25, 0.5]
+    assert updates[-1].depth.shape == (32, 128)
+
+
+def test_config_rejects_unsupported_max_scale() -> None:
+    with pytest.raises(ValueError, match="max_scale"):
+        ReconstructionConfig(period=32, disparity_range=4, max_scale=0.75)
