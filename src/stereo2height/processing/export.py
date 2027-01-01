@@ -85,7 +85,7 @@ class VideoExportWorker(QThread):
                     succeeded = True
                     break
                 gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-                height, width = gray.shape
+                width = gray.shape[1]
                 period = min(self.config.period, max(1, width // 2 - 1))
                 disparity_range = min(
                     self.config.disparity_range,
