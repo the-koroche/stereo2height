@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QSlider,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -30,6 +31,10 @@ class ImagePreview(QLabel):
         super().__init__(placeholder)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumSize(320, 240)
+        # The source image's native dimensions must not participate in the
+        # parent layout's size calculation. The preview always scales into
+        # the space allocated by the window instead.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setStyleSheet("background: #202124; color: #b0b0b0; border-radius: 6px;")
         self._pixmap: QPixmap | None = None
 
