@@ -10,14 +10,15 @@ Early experimental implementation. The reconstruction algorithm is a starting po
 
 - Load PNG, JPEG, BMP, TIFF, and WebP images.
 - Load video files containing autostereograms.
-- Play/pause, seek by five seconds, step frame-by-frame, and select playback speed (0.25×–2×).
+- Icon-based play/pause, five-second seeking, frame stepping, and playback speeds from −2× to 2× (excluding zero). Reverse playback uses frame-accurate seeking; inter-frame codecs may run more slowly in reverse.
 - Decode video on a dedicated thread with a latest-frame mailbox; frames are not queued behind slow processing.
-- Adapt reconstruction resolution during playback based on measured processing time. Pausing or seeking requests a full-resolution result.
+- Adapt reconstruction resolution during playback based on measured processing time. Optionally wait for each frame's full-resolution result before decoding the next frame.
 - Adjust the pattern period and disparity range.
 - Progressive preview at 1/8, 1/4, 1/2, and full resolution.
 - Run processing outside the GUI thread.
 - Cancel superseded work when parameters change.
 - Export the final full-resolution depth map as PNG.
+- Export every source video frame to an MP4 depth video, with selectable 12.5%, 25%, 50%, or 100% output resolution. Export uses the processing settings from the main panel and does not use playback's adaptive resolution. Audio is not included.
 - Invert depth.
 
 ## Processing architecture
