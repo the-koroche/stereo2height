@@ -17,7 +17,6 @@ class ProcessingWorker(QThread):
 
     update_ready = Signal(object)
     failed = Signal(str)
-    completed = Signal()
 
     def __init__(
         self,
@@ -48,7 +47,5 @@ class ProcessingWorker(QThread):
                 if self.cancel_event.is_set():
                     return
                 self.update_ready.emit(update)
-        except (ValueError, cv2.error) as error:
-            self.failed.emit(str(error))
-        finally:
-            self.completed.emit()
+        except Exception as error:
+            self.failed.emit(f"{type(error).__name__}: {error}")
