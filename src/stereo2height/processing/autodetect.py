@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from threading import Event
 
 import cv2
 import numpy as np
@@ -95,6 +96,7 @@ def detect_parameters(
     min_period: int = 8,
     max_period: int = 400,
     window_size: int = 5,
+    cancelled: Event | None = None,
 ) -> AutoDetectionResult:
     """Estimate period and a practical disparity search radius."""
     gray = as_grayscale(image)
@@ -127,7 +129,10 @@ def detect_parameters(
         period=analysis_period,
         disparity_range=max_range,
         window_size=window_size,
+        cancelled=cancelled,
     )
+    if cancelled is not None and cancelled.is_set():
+        raise InterruptedError("Automatic detection was cancelled")
     # A high percentile ignores isolated mismatches while retaining most
     # meaningful offsets. Never return zero: the matcher needs a usable range.
     estimated = int(np.ceil(np.percentile(np.abs(field), 95)))
